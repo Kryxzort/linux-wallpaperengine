@@ -4,6 +4,7 @@
 
 #include <linux-wallpaperengine/context.h>
 #include <pulse/pulseaudio.h>
+#include <string>
 
 namespace WallpaperEngine::Audio {
 struct Pulseaudio {
@@ -16,6 +17,7 @@ struct Pulseaudio {
     uint8_t* audioBufferTmp;
     bool fullFrameReady;
     pa_stream* captureStream;
+    std::string monitorName;
     size_t currentWritePointer;
     bool anythingPlaying;
 
