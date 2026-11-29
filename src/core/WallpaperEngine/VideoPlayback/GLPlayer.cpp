@@ -8,12 +8,25 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstddef>
 
-// hwcontext_cuda.h wants cuda.h for two handle types; no build dependency ships cuda.h
+// hwcontext_cuda.h wants cuda.h for the types it names, and no build dependency ships cuda.h: its handles (FFmpeg 9.1 also
+// names CUarray and CUDA_ARRAY3D_DESCRIPTOR, in AVCUDAFramesContext's CUarray pools). Declared as cuda.h does, so an
+// FFmpeg that names fewer of them builds too; with cuda.h included first (CUDA_VERSION) its own are used.
 #ifndef CUDA_VERSION
 #define CUDA_VERSION 10000
 typedef struct CUctx_st* CUcontext;
 typedef struct CUstream_st* CUstream;
+typedef struct CUarray_st* CUarray;
+/** cuda.h's CUDA_ARRAY3D_DESCRIPTOR_v2 (its Format a CUarray_format enum: int-sized) */
+typedef struct CUDA_ARRAY3D_DESCRIPTOR_st {
+    size_t Width;
+    size_t Height;
+    size_t Depth;
+    int Format;
+    unsigned int NumChannels;
+    unsigned int Flags;
+} CUDA_ARRAY3D_DESCRIPTOR;
 #endif
 
 extern "C" {
