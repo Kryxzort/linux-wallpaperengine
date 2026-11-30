@@ -159,6 +159,68 @@ bool isVideoFile (const std::string& name) {
 }
 
 /**
+ * Whether a texture name the host set to an image file's absolute path is a GIF of more than one frame: Wallpaper Engine
+ * plays a picked GIF in its slot (3354740764's "Custom 1:1 Image / GIF"), so it goes through `videoFileTexture` with
+ * FFmpeg's GIF demuxer (frames at their delays, looped on the scene's clock, its transparency kept), while a GIF of one
+ * frame stays an image. Counted by walking the file's blocks, no pixel decoded and only its block headers read: a file
+ * that isn't a GIF, or breaks off before a second image, is a still (`imageFileTexture` then says what's wrong with it).
+ */
+bool isAnimatedGif (const std::string& name) {
+    if (imageFileFormat (name) != FIF_GIF) {
+	return false;
+    }
+    std::ifstream file (name, std::ios::binary);
+    if (!file) {
+	return false;
+    }
+    const auto byte = [&file] () { return file.get (); };
+    // past a run of data sub-blocks, to the zero-length one that ends it
+    const auto skipBlocks = [&] () {
+	for (int length; (length = byte ()) > 0;) {
+	    file.seekg (length, std::ios::cur);
+	}
+	return static_cast<bool> (file);
+    };
+    char header[13] = {};
+    if (!file.read (header, sizeof header) || std::string (header, 3) != "GIF") {
+	return false;
+    }
+    const auto packed = static_cast<unsigned char> (header[10]);
+    if (packed & 0x80) {
+	file.seekg (3 * (2 << (packed & 7)), std::ios::cur); // the global colour table
+    }
+    int images = 0;
+    while (file) {
+	const int block = byte ();
+	if (block == 0x21) { // an extension: its label, then its sub-blocks
+	    byte ();
+	    if (!skipBlocks ()) {
+		return false;
+	    }
+	} else if (block == 0x2c) { // an image: its descriptor, its colour table, the LZW size, its data
+	    char descriptor[9] = {};
+	    if (!file.read (descriptor, sizeof descriptor)) {
+		return false;
+	    }
+	    const auto local = static_cast<unsigned char> (descriptor[8]);
+	    if (local & 0x80) {
+		file.seekg (3 * (2 << (local & 7)), std::ios::cur);
+	    }
+	    byte ();
+	    if (!skipBlocks ()) {
+		return false;
+	    }
+	    if (++images > 1) {
+		return true;
+	    }
+	} else {
+	    return false; // the trailer, or not a block
+	}
+    }
+    return false;
+}
+
+/**
  * The video file as a video texture of its own size, played from the file silent, looped, on the scene's clock, as a
  * video texture inside a scene plays. GLPlayer streams the file, so it is never read whole and no byte cap applies (a
  * preset's video runs to hundreds of MiB); a decoder holds several frames, so its size is capped below an image's:
@@ -169,6 +231,7 @@ bool isVideoFile (const std::string& name) {
  * frame that grows or stretches past them later is not shown (GLPlayer::setFrameCaps).
  */
 TextureUniquePtr videoFileTexture (const std::string& path) {
+    const bool gif = isAnimatedGif (path);
     if (!std::filesystem::is_regular_file (path)) {
 	throw WallpaperEngine::Assets::AssetLoadException (
 	    "Cannot read video file", path, std::make_error_code (std::errc::no_such_file_or_directory)
@@ -181,16 +244,19 @@ TextureUniquePtr videoFileTexture (const std::string& path) {
     };
     using WallpaperEngine::VideoPlayback::GLPlayer;
     // FFmpeg picks a demuxer by the bytes, whatever the name: a file named .mp4 opens only as MP4 / QuickTime or
-    // Matroska / WebM (GLPlayer::kFileFormats), from this file alone, never as a playlist that reads other files
+    // Matroska / WebM (GLPlayer::kFileFormats), an animated .gif only as a GIF (GLPlayer::kGifFormats), from this file
+    // alone, never as a playlist that reads other files
+    const char* formats = gif ? GLPlayer::kGifFormats : GLPlayer::kFileFormats;
     AVDictionary* options = nullptr;
-    av_dict_set (&options, "format_whitelist", GLPlayer::kFileFormats, 0);
+    av_dict_set (&options, "format_whitelist", formats, 0);
     av_dict_set (&options, "protocol_whitelist", "file", 0);
     AVFormatContext* format = nullptr;
     const int opened = avformat_open_input (&format, path.c_str (), nullptr, &options);
     av_dict_free (&options);
     if (opened < 0) {
 	throw WallpaperEngine::Assets::AssetLoadException (
-	    "Not an MP4, QuickTime, Matroska or WebM video file", path, std::make_error_code (std::errc::invalid_argument)
+	    gif ? "Not a GIF file" : "Not an MP4, QuickTime, Matroska or WebM video file", path,
+	    std::make_error_code (std::errc::invalid_argument)
 	);
     }
     const std::unique_ptr<AVFormatContext*, void (*) (AVFormatContext**)> close (&format, avformat_close_input);
@@ -228,6 +294,7 @@ TextureUniquePtr videoFileTexture (const std::string& path) {
     texture->freeImageFormat = FIF_MP4;
     texture->isVideoMp4 = true;
     texture->videoFile = path;
+    texture->videoFormats = formats;
     texture->width = texture->textureWidth = mipmap->width;
     texture->height = texture->textureHeight = mipmap->height;
     texture->imageCount = 1;
@@ -266,7 +333,7 @@ std::shared_ptr<const TextureProvider> RenderContext::resolveTexture (const std:
     try {
 	return this->m_textureCache.resolve (name);
     } catch (const Assets::AssetLoadException& e) {
-	if (const FIF format = imageFileFormat (name); format != FIF_UNKNOWN) {
+	if (const FIF format = imageFileFormat (name); format != FIF_UNKNOWN && !isAnimatedGif (name)) {
 	    auto texture = std::make_shared<CTexture> (*this, imageFileTexture (name, format), this->m_deferTextureUploads);
 	    sLog.debug ("Loaded image file ", name, " as a texture");
 	    this->m_textureCache.store (name, texture);
@@ -275,7 +342,7 @@ std::shared_ptr<const TextureProvider> RenderContext::resolveTexture (const std:
 	    }
 	    return texture;
 	}
-	if (isVideoFile (name)) {
+	if (isVideoFile (name) || isAnimatedGif (name)) {
 	    auto texture = std::make_shared<CTexture> (*this, videoFileTexture (name), this->m_deferTextureUploads);
 	    sLog.debug ("Playing video file ", name, " as a texture");
 	    this->m_textureCache.store (name, texture);

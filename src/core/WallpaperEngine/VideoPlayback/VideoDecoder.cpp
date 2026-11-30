@@ -440,7 +440,8 @@ void VideoDecoder::run () {
 	    std::lock_guard lock (this->m_mutex);
 	    loop = this->m_loop;
 	    if (this->m_frameLength <= 0.0 && this->m_lastTime >= 0.0) {
-		this->m_frameLength = this->m_lastTime - this->m_loopOffset + this->m_frameDuration;
+		this->m_frameLength = this->m_lastTime - this->m_loopOffset
+				      + (this->m_lastDuration > 0.0 ? this->m_lastDuration : this->m_frameDuration);
 	    }
 	    if (!loop) {
 		this->m_eof = true;
@@ -518,6 +519,7 @@ bool VideoDecoder::deliver (AVFrame* frame) {
     double time = pts == AV_NOPTS_VALUE
 		    ? this->m_lastTime + this->m_frameDuration
 		    : static_cast<double> (pts - this->m_startPts) * av_q2d (this->m_timeBase) + this->m_loopOffset;
+    this->m_lastDuration = frame->duration > 0 ? static_cast<double> (frame->duration) * av_q2d (this->m_timeBase) : 0.0;
     if (this->m_discardBefore.has_value () && time + this->m_frameDuration / 2 < *this->m_discardBefore) {
 	// before a seek's target: decoded for the frames that follow, kept only in case nothing does
 	if (this->m_lastDiscarded == nullptr) {

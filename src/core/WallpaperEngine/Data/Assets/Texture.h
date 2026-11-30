@@ -161,6 +161,8 @@ struct Texture {
     /** a video played from this file (a host's video file in a slot; its mipmap only gives its size), empty when the
      * video's bytes are the mipmap's */
     std::string videoFile {};
+    /** the demuxers `videoFile` may open with (FFmpeg's names) */
+    std::string videoFormats {};
     /** The amount of images in the texture file */
     uint32_t imageCount = 0;
     /** List of mipmaps */

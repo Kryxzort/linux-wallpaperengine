@@ -120,6 +120,8 @@ private:
     double m_loopOffset = 0.0;
     std::optional<double> m_discardBefore;
     double m_lastTime = -1.0;
+    /** how long the last frame lasts: its own duration where the file gives one (a GIF's delay), else a frame's */
+    double m_lastDuration = 0.0;
     AVFrame* m_lastDiscarded = nullptr;
     bool m_packetPending = false;
     /** time spent opening (or waiting for another decoder to open) hardware devices, for the open's log line */

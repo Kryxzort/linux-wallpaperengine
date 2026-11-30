@@ -31,6 +31,8 @@ public:
      * WebM, the containers its extensions name (RenderContext's `isVideoFile`)
      */
     static constexpr const char* kFileFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm";
+    /** the demuxer a host's animated GIF in a texture slot opens with (RenderContext's `isAnimatedGif`) */
+    static constexpr const char* kGifFormats = "gif";
 
     /** plays `file` */
     GLPlayer (
