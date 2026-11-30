@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <optional>
 
@@ -201,6 +202,13 @@ private:
 	std::shared_ptr<const TextureProvider> expected, int index,
 	std::shared_ptr<const TextureProvider> previous = nullptr
     );
+    /** A usertexture's texture by name (an FBO for `_rt_` / `_alias_`), adding its entry on top of unit `index`'s
+     *  chain, and the slot it fills when it names a scenetexture property (a pick made later rebinds it) */
+    void addUserTexture (int index, const std::string& userTexture, const char* what);
+    /** Every video texture the units' chains hold besides the image's own, used while this pass holds it */
+    void trackVideoTextures ();
+    /** The slots whose property changed take the new pick (render (), with the GL context current) */
+    void rebindUserTextures ();
 
     CRenderable& m_renderable;
     std::shared_ptr<const FBOProvider> m_fboProvider;
@@ -232,6 +240,27 @@ private:
      * names for a slot): used while the pass lives and advanced each time it draws, as the scene plays an image's own
      */
     std::vector<std::shared_ptr<const TextureProvider>> m_videoTextures = {};
+    /**
+     * A usertexture slot naming a scenetexture property: where its entry sits in its unit's chain, so a pick made while
+     * the scene plays (the host sets the property) replaces it there, under whatever an effect override or a bind
+     * put on top
+     */
+    struct UserTextureSlot {
+	int index;
+	/** the scenetexture property it names */
+	std::string property;
+	/** the texture name it took ("": none picked, the unit's own texture shows) */
+	std::string name;
+	/** its entry in the chain (null: none picked, or it didn't load) */
+	std::shared_ptr<TextureChainEntry> entry;
+	/** the unit's chain under it */
+	std::shared_ptr<TextureChainEntry> below;
+    };
+    std::vector<UserTextureSlot> m_userTextureSlots = {};
+    /** the slots' properties' listeners (their de-register functions) */
+    std::vector<std::function<void ()>> m_userTextureListeners = {};
+    /** a slot's property changed since the last render (set by whichever thread the host sets it on) */
+    std::atomic<bool> m_userTexturesChanged = false;
 
     Render::Shaders::Shader* m_shader = nullptr;
 

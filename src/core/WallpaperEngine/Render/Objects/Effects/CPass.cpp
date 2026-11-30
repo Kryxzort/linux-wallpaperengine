@@ -61,9 +61,28 @@ CPass::CPass (
     m_blendingmode (pass.blending), m_vao (GL_NONE) {
     this->setupShaders ();
     glGenVertexArrays (1, &m_vao);
+
+    // a pick made while the scene plays reaches the slot on the next render: Wallpaper Engine applies a picked image or
+    // video at once. Only the flag is set here, on the host's thread: the textures change where GL is current
+    const auto& properties = this->m_renderable.getScene ().getScene ().project.properties;
+    std::vector<std::string> listened;
+    for (const auto& slot : this->m_userTextureSlots) {
+	if (std::ranges::find (listened, slot.property) != listened.end ()) {
+	    continue;
+	}
+	listened.push_back (slot.property);
+	if (const auto property = properties.find (slot.property); property != properties.end ()) {
+	    this->m_userTextureListeners.push_back (property->second->listen (
+		[this] (const DynamicValue&, DynamicValue::UpdateSource) { this->m_userTexturesChanged = true; }
+	    ));
+	}
+    }
 }
 
 CPass::~CPass () {
+    for (auto& unlisten : this->m_userTextureListeners) {
+	unlisten ();
+    }
     for (const auto& video : this->m_videoTextures) {
 	video->decrementUsageCount ();
     }
@@ -151,6 +170,147 @@ std::optional<std::string> CPass::userTextureName (const std::string& name) cons
     }
 
     return name;
+}
+
+void CPass::addUserTexture (int index, const std::string& userTexture, const char* what) {
+    const auto it = this->m_textures.find (index);
+    UserTextureSlot slot {
+	.index = index,
+	.property = userTexture,
+	.name = this->userTextureName (userTexture).value_or (""),
+	.entry = nullptr,
+	.below = it != this->m_textures.end () ? it->second : nullptr,
+    };
+    if (!slot.name.empty ()) {
+	try {
+	    auto texture = slot.name.find ("_rt_") == 0 || slot.name.find ("_alias_") == 0
+		? this->resolveFBO (slot.name)
+		: this->getContext ().resolveTexture (slot.name);
+
+	    slot.entry = std::make_shared<TextureChainEntry> (TextureChainEntry {
+		.texture = texture,
+		.next = slot.below,
+	    });
+
+	    this->m_textures[index] = slot.entry;
+	} catch (std::runtime_error& ex) {
+	    sLog.error ("Cannot resolve user texture ", slot.name, " for ", what, " ", ex.what ());
+	    WPENGINE_HEALTH ("missing_asset", { { "kind", "usertexture" }, { "path", slot.name }, { "message", WallpaperEngine::Health::brief (ex.what ()) } });
+	}
+    }
+
+    const auto& properties = this->m_renderable.getScene ().getScene ().project.properties;
+    if (const auto property = properties.find (userTexture);
+	property != properties.end () && property->second->is<Data::Model::PropertySceneTexture> ()) {
+	this->m_userTextureSlots.push_back (std::move (slot));
+    }
+}
+
+void CPass::trackVideoTextures () {
+    // a video in a slot plays while the pass lives: the scene plays only each image's own texture, so a video anywhere
+    // else would never show a frame. One the pass holds already keeps playing (a count that touched 0 would stop it)
+    std::vector<std::shared_ptr<const TextureProvider>> videos;
+    for (const auto& chain : this->m_textures | std::views::values) {
+	for (auto entry = chain; entry != nullptr; entry = entry->next) {
+	    const auto& candidate = entry->texture;
+	    if (candidate == nullptr || candidate->getVideoPlayer () == nullptr
+		|| candidate == this->m_renderable.getTexture () || std::ranges::find (videos, candidate) != videos.end ()) {
+		continue;
+	    }
+	    videos.push_back (candidate);
+	}
+    }
+    for (const auto& video : videos) {
+	if (std::ranges::find (this->m_videoTextures, video) == this->m_videoTextures.end ()) {
+	    video->incrementUsageCount ();
+	}
+    }
+    for (const auto& video : this->m_videoTextures) {
+	if (std::ranges::find (videos, video) == videos.end ()) {
+	    video->decrementUsageCount ();
+	}
+    }
+    this->m_videoTextures = std::move (videos);
+}
+
+void CPass::rebindUserTextures () {
+    std::vector<int> changed;
+    std::vector<std::string> dropped;
+    for (auto& slot : this->m_userTextureSlots) {
+	const std::string name = this->userTextureName (slot.property).value_or ("");
+	if (name == slot.name) {
+	    continue;
+	}
+	std::shared_ptr<const TextureProvider> texture = nullptr;
+	if (!name.empty ()) {
+	    try {
+		texture = name.find ("_rt_") == 0 || name.find ("_alias_") == 0 ? this->resolveFBO (name)
+										 : this->getContext ().resolveTexture (name);
+	    } catch (std::runtime_error& ex) {
+		// a pick that doesn't load: the unit's own texture shows, as at the build
+		sLog.error ("Cannot resolve user texture ", name, " picked for ", slot.property, " ", ex.what ());
+		WPENGINE_HEALTH ("missing_asset", { { "kind", "usertexture" }, { "path", name }, { "message", WallpaperEngine::Health::brief (ex.what ()) } });
+	    }
+	}
+	dropped.push_back (slot.name);
+	slot.name = name;
+	const auto replacement = texture == nullptr
+	    ? nullptr
+	    : std::make_shared<TextureChainEntry> (TextureChainEntry { .texture = texture, .next = slot.below });
+	if (replacement == nullptr && slot.entry == nullptr) {
+	    continue;
+	}
+	// the link that points at the slot's entry (none: at what was under it): the unit's head, or the next of an
+	// entry an effect override or a bind put on top of it
+	const auto old = slot.entry != nullptr ? slot.entry : slot.below;
+	std::shared_ptr<TextureChainEntry>* link = &this->m_textures[slot.index];
+	while (*link != nullptr && *link != old) {
+	    link = &(*link)->next;
+	}
+	if (*link != old) {
+	    continue;
+	}
+	*link = replacement != nullptr ? replacement : slot.below;
+	// another slot on the same unit that sat on this one now sits on what took its place
+	for (auto& other : this->m_userTextureSlots) {
+	    if (&other != &slot && other.index == slot.index && slot.entry != nullptr && other.below == slot.entry) {
+		other.below = *link;
+	    }
+	}
+	slot.entry = replacement;
+	if (this->m_textures[slot.index] == nullptr) {
+	    this->m_textures.erase (slot.index);
+	}
+	changed.push_back (slot.index);
+    }
+
+    for (const int index : changed) {
+	const std::string resolution = "g_Texture" + std::to_string (index) + "Resolution";
+	const auto it = this->m_textures.find (index);
+	const auto texture = it == this->m_textures.end ()
+	    ? nullptr
+	    : this->resolveTexture (it->second->texture, index, this->m_renderable.getTexture ());
+	if (index == 0) {
+	    continue; // g_Texture0Resolution follows the texture bound each render (setupRenderTexture)
+	}
+	const glm::vec4* size = texture != nullptr ? texture->getResolution () : nullptr;
+	if (size == nullptr) {
+	    // nothing bound: the uniform must not point into a texture that's gone
+	    this->addUniform (resolution, glm::vec4 (0.0f));
+	    continue;
+	}
+	this->addUniform (resolution, size);
+	if (size->x > 0.0f && size->y > 0.0f) {
+	    auto& texel = this->m_textureTexels[index];
+	    texel = glm::vec4 (1.0f / size->x, 1.0f / size->y, size->x, size->y);
+	    this->addUniform ("g_Texture" + std::to_string (index) + "Texel", &texel);
+	}
+    }
+    this->trackVideoTextures ();
+    // the replaced picks no pass holds any more go: their pixels, or their decoders
+    for (const auto& name : dropped) {
+	this->getContext ().forgetFileTexture (name);
+    }
 }
 
 std::shared_ptr<const CFBO> CPass::resolveFBO (const std::string& name) const {
@@ -558,6 +718,10 @@ void CPass::render () {
 	    first->swapContents (*second);
 	}
 	return;
+    }
+
+    if (this->m_userTexturesChanged.exchange (false)) {
+	this->rebindUserTextures ();
     }
 
     // the videos in its slots show the frame due now (the scene does this for each image's own texture)
@@ -973,27 +1137,7 @@ void CPass::setupTextureUniforms () {
     }
 
     for (const auto& [index, userTexture] : this->m_pass.usertextures) {
-	const auto picked = this->userTextureName (userTexture);
-	if (!picked.has_value ()) {
-	    continue;
-	}
-	const std::string& textureName = *picked;
-	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
-
-	    const auto it = this->m_textures.find (index);
-	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
-		.texture = texture,
-		.next = it != this->m_textures.end () ? it->second : nullptr,
-	    });
-
-	    this->m_textures[index] = chain;
-	} catch (std::runtime_error& ex) {
-	    sLog.error ("Cannot resolve user texture ", textureName, " for pass ", ex.what ());
-	    WPENGINE_HEALTH ("missing_asset", { { "kind", "usertexture" }, { "path", textureName }, { "message", WallpaperEngine::Health::brief (ex.what ()) } });
-	}
+	this->addUserTexture (index, userTexture, "pass");
     }
 
     // override any texture
@@ -1017,27 +1161,7 @@ void CPass::setupTextureUniforms () {
     }
 
     for (const auto& [index, userTexture] : this->m_override.usertextures) {
-	const auto picked = this->userTextureName (userTexture);
-	if (!picked.has_value ()) {
-	    continue;
-	}
-	const std::string& textureName = *picked;
-	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
-
-	    const auto it = this->m_textures.find (index);
-	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
-		.texture = texture,
-		.next = it != this->m_textures.end () ? it->second : nullptr,
-	    });
-
-	    this->m_textures[index] = chain;
-	} catch (std::runtime_error& ex) {
-	    sLog.error ("Cannot resolve user texture ", textureName, " for override ", ex.what ());
-	    WPENGINE_HEALTH ("missing_asset", { { "kind", "usertexture" }, { "path", textureName }, { "message", WallpaperEngine::Health::brief (ex.what ()) } });
-	}
+	this->addUserTexture (index, userTexture, "override");
     }
 
     // binds are set last as they're the most important to be set
@@ -1087,20 +1211,7 @@ void CPass::setupTextureUniforms () {
 
     this->addUniform ("g_Texture0Resolution", &this->m_texture0Resolution);
 
-    // a video in a slot plays while the pass lives: the scene plays only each image's own texture, so a video anywhere
-    // else would never show a frame
-    for (const auto& chain : this->m_textures | std::views::values) {
-	for (auto entry = chain; entry != nullptr; entry = entry->next) {
-	    const auto& candidate = entry->texture;
-	    if (candidate == nullptr || candidate->getVideoPlayer () == nullptr
-		|| candidate == this->m_renderable.getTexture ()
-		|| std::ranges::find (this->m_videoTextures, candidate) != this->m_videoTextures.end ()) {
-		continue;
-	    }
-	    candidate->incrementUsageCount ();
-	    this->m_videoTextures.push_back (candidate);
-	}
-    }
+    this->trackVideoTextures ();
 }
 
 void CPass::setupUniforms () {

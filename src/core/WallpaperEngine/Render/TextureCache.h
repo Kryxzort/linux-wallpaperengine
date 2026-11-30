@@ -39,6 +39,14 @@ public:
      */
     void store (const std::string& name, std::shared_ptr<const TextureProvider> texture);
 
+    /**
+     * Drops the texture cached under `name` when the cache is the last to hold it (a host's picked file no pass samples
+     * any more: its pixels, or its video decoder, go with it)
+     *
+     * @param name
+     */
+    void forget (const std::string& name);
+
 private:
     /** Cached textures */
     std::map<std::string, std::shared_ptr<const TextureProvider>> m_textureCache = {};

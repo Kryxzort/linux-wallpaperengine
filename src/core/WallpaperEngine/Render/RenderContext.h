@@ -35,6 +35,9 @@ namespace Render {
 	void deferTextureUploads ();
 	/** Uploads every texture deferred since deferTextureUploads, in order, and stops deferring */
 	void finishTextureUploads ();
+	/** Lets go of a host's file texture (an absolute path) once no pass samples it: a pick replaced while the scene
+	 *  plays (TextureCache::forget) */
+	void forgetFileTexture (const std::string& name);
 
     private:
 	/** The previous album thumbnail texture */

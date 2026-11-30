@@ -382,6 +382,12 @@ void RenderContext::finishTextureUploads () {
     this->m_deferredTextures.clear ();
 }
 
+void RenderContext::forgetFileTexture (const std::string& name) {
+    if (!name.empty () && name.front () == '/') {
+	this->m_textureCache.forget (name);
+    }
+}
+
 const Assets::AssetLocator& RenderContext::getAssetLocator () const { return this->m_locator; }
 
 void RenderContext::albumArtUrlChange (std::optional<std::string>& url) {
