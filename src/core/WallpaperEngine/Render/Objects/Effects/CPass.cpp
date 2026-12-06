@@ -4,6 +4,8 @@
 #include "WallpaperEngine/Context.h"
 
 #include <algorithm>
+#include <cctype>
+#include <memory>
 #include <ranges>
 #include <sstream>
 #include <utility>
@@ -282,6 +284,20 @@ void CPass::rebindUserTextures () {
 	    this->m_textures.erase (slot.index);
 	}
 	changed.push_back (slot.index);
+    }
+
+    // WE defines a `formatcombo` slot's TEX<n>FORMAT (and a `components` slot's combos) from the texture bound there: a
+    // texture of another format (an RGBA picture where a single-channel mask was) needs the program compiled with it.
+    // One of the same format keeps the program
+    if (std::ranges::any_of (changed, [this] (int index) {
+	    const auto compiled = this->m_compiledFormats.find (index);
+	    if (compiled == this->m_compiledFormats.end ()) {
+		return false;
+	    }
+	    const auto now = this->shaderFormatOf (index, compiled->second.defaultName);
+	    return now.format != compiled->second.texture.format || now.flags != compiled->second.texture.flags;
+	})) {
+	this->rebuildProgram ();
     }
 
     for (const int index : changed) {
@@ -985,79 +1001,10 @@ void CPass::setupShaders () {
 	}
     }
 
-    // TODO: REVIEW THE SHADER TEXTURES HERE, THE ONES PASSED ON TO THE SHADER SHOULD NOT BE IN THE LIST
-    // TODO: USED TO BUILD THE TEXTURES LATER
-    // use the combos copied from the pass so it includes the texture format
-    const std::string& shaderName
-	= this->m_override.shaderOverride.has_value () ? this->m_override.shaderOverride.value () : this->m_pass.shader;
-
-    TextureMap passTextures = this->m_pass.textures;
-    for (const auto& [index, texture] : this->m_pass.usertextures) {
-	passTextures.insert_or_assign (index, texture);
-    }
-
-    this->m_shader = new Render::Shaders::Shader (
-	this->m_renderable.getAssetLocator (), shaderName, this->m_combos, this->m_override.combos, passTextures,
-	this->m_override.textures, this->m_override.constants,
-	[this] (int index, const std::string& defaultName) { return this->shaderFormatOf (index, defaultName); }
-    );
-
-    this->m_shader->setCacheDir (this->getContext ().getContext ().config.shaderCacheDir);
-
-    // WPENGINE_HEALTH: a compile error names the shader
-    const WallpaperEngine::Health::Scope healthShader ("shader", shaderName);
-    const auto [vertex, fragment] = Shaders::GLSLContext::get ().toGlsl (
-	this->m_shader->vertex (), this->m_shader->fragment (), this->getContext ().getContext ().config.shaderCacheDir
-    );
-
-    // compile the shaders
-    const GLuint vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
-    const GLuint fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
-    // create the final program
-    this->m_programID = glCreateProgram ();
-    // link the shaders together
-    glAttachShader (this->m_programID, vertexShaderID);
-    glAttachShader (this->m_programID, fragmentShaderID);
-    glLinkProgram (this->m_programID);
-    // check that the shader was properly linked
-    GLint result = GL_FALSE;
-    int infoLogLength = 0;
-
-    glGetProgramiv (this->m_programID, GL_LINK_STATUS, &result);
-    glGetProgramiv (this->m_programID, GL_INFO_LOG_LENGTH, &infoLogLength);
-
-    if (infoLogLength > 0) {
-	const auto logBuffer = new char[infoLogLength + 1];
-	// ensure logBuffer ends with a \0
-	memset (logBuffer, 0, infoLogLength + 1);
-	// get information about the error
-	glGetProgramInfoLog (this->m_programID, infoLogLength, nullptr, logBuffer);
-	// throw an exception about the issue
-	const std::string message = logBuffer;
-	// free the buffer
-	delete[] logBuffer;
-	if (result == GL_FALSE) {
-	    WPENGINE_HEALTH ("shader_error", { { "stage", "gl" }, { "unit", "link" }, { "message", WallpaperEngine::Health::brief (message) } });
-	    // shader compilation failed completely, throw an exception
-	    sLog.exception (message);
-	} else {
-	    // some warning was emitted, log the error and keep chuging along
-	    sLog.error (message);
-	}
-    }
-
-#if !NDEBUG
-    glObjectLabel (GL_PROGRAM, this->m_programID, -1, shaderName.c_str ());
-    glObjectLabel (GL_SHADER, vertexShaderID, -1, (shaderName + ".vert").c_str ());
-    glObjectLabel (GL_SHADER, fragmentShaderID, -1, (shaderName + ".frag").c_str ());
-#endif /* DEBUG */
-
-    // after being liked shaders can be dettached and deleted
-    glDetachShader (this->m_programID, vertexShaderID);
-    glDetachShader (this->m_programID, fragmentShaderID);
-
-    glDeleteShader (vertexShaderID);
-    glDeleteShader (fragmentShaderID);
+    const auto formats = std::make_shared<std::map<int, CompiledFormat>> ();
+    this->m_shader = this->buildShader (formats);
+    this->m_programID = this->linkProgram (*this->m_shader);
+    this->m_compiledFormats = std::move (*formats);
 
     // first setup the default values, these will be overwritten by future values
     this->setupShaderVariables ();
@@ -1069,6 +1016,178 @@ void CPass::setupShaders () {
     // support three textures for now
     this->g_Texture0Rotation = glGetUniformLocation (this->m_programID, "g_Texture0Rotation");
     this->g_Texture0Translation = glGetUniformLocation (this->m_programID, "g_Texture0Translation");
+}
+
+Render::Shaders::Shader* CPass::buildShader (const std::shared_ptr<std::map<int, CompiledFormat>>& formats) {
+    // TODO: REVIEW THE SHADER TEXTURES HERE, THE ONES PASSED ON TO THE SHADER SHOULD NOT BE IN THE LIST
+    // TODO: USED TO BUILD THE TEXTURES LATER
+    // use the combos copied from the pass so it includes the texture format
+    const std::string& shaderName
+	= this->m_override.shaderOverride.has_value () ? this->m_override.shaderOverride.value () : this->m_pass.shader;
+
+    TextureMap passTextures = this->m_pass.textures;
+    for (const auto& [index, texture] : this->m_pass.usertextures) {
+	passTextures.insert_or_assign (index, texture);
+    }
+
+    // the units keep the resolver: the record it writes is shared, never a reference into this frame
+    auto* shader = new Render::Shaders::Shader (
+	this->m_renderable.getAssetLocator (), shaderName, this->m_combos, this->m_override.combos, passTextures,
+	this->m_override.textures, this->m_override.constants,
+	[this, formats] (int index, const std::string& defaultName) {
+	    const auto resolved = this->shaderFormatOf (index, defaultName);
+	    formats->insert_or_assign (index, CompiledFormat { .defaultName = defaultName, .texture = resolved });
+	    return resolved;
+	}
+    );
+
+    shader->setCacheDir (this->getContext ().getContext ().config.shaderCacheDir);
+    return shader;
+}
+
+GLuint CPass::linkProgram (Render::Shaders::Shader& shader, GLuint attribsOf) const {
+    const std::string& shaderName
+	= this->m_override.shaderOverride.has_value () ? this->m_override.shaderOverride.value () : this->m_pass.shader;
+    // WPENGINE_HEALTH: a compile error names the shader
+    const WallpaperEngine::Health::Scope healthShader ("shader", shaderName);
+    const auto [vertex, fragment] = Shaders::GLSLContext::get ().toGlsl (
+	shader.vertex (), shader.fragment (), this->getContext ().getContext ().config.shaderCacheDir
+    );
+
+    // compile the shaders
+    const GLuint vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
+    GLuint fragmentShaderID = 0;
+    try {
+	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
+    } catch (...) {
+	glDeleteShader (vertexShaderID);
+	throw;
+    }
+    // create the final program
+    const GLuint programID = glCreateProgram ();
+    // link the shaders together
+    glAttachShader (programID, vertexShaderID);
+    glAttachShader (programID, fragmentShaderID);
+    // a program built again keeps its attributes where they were: a geometry callback (particles) set its vertex
+    // array up once against the first program's locations
+    if (attribsOf != 0) {
+	GLint count = 0;
+	glGetProgramiv (attribsOf, GL_ACTIVE_ATTRIBUTES, &count);
+	for (GLint i = 0; i < count; i++) {
+	    GLchar name[256];
+	    GLsizei length = 0;
+	    GLint size = 0;
+	    GLenum type = 0;
+	    glGetActiveAttrib (attribsOf, static_cast<GLuint> (i), sizeof (name), &length, &size, &type, name);
+	    if (const GLint location = glGetAttribLocation (attribsOf, name); location >= 0) {
+		glBindAttribLocation (programID, static_cast<GLuint> (location), name);
+	    }
+	}
+    }
+    glLinkProgram (programID);
+    // check that the shader was properly linked
+    GLint result = GL_FALSE;
+    int infoLogLength = 0;
+
+    glGetProgramiv (programID, GL_LINK_STATUS, &result);
+    glGetProgramiv (programID, GL_INFO_LOG_LENGTH, &infoLogLength);
+
+    // after being liked shaders can be dettached and deleted
+    const auto releaseShaders = [&] () {
+	glDetachShader (programID, vertexShaderID);
+	glDetachShader (programID, fragmentShaderID);
+	glDeleteShader (vertexShaderID);
+	glDeleteShader (fragmentShaderID);
+    };
+
+    if (infoLogLength > 0) {
+	const auto logBuffer = new char[infoLogLength + 1];
+	// ensure logBuffer ends with a \0
+	memset (logBuffer, 0, infoLogLength + 1);
+	// get information about the error
+	glGetProgramInfoLog (programID, infoLogLength, nullptr, logBuffer);
+	// throw an exception about the issue
+	const std::string message = logBuffer;
+	// free the buffer
+	delete[] logBuffer;
+	if (result == GL_FALSE) {
+	    WPENGINE_HEALTH ("shader_error", { { "stage", "gl" }, { "unit", "link" }, { "message", WallpaperEngine::Health::brief (message) } });
+	    releaseShaders ();
+	    glDeleteProgram (programID);
+	    // shader compilation failed completely, throw an exception
+	    sLog.exception (message);
+	} else {
+	    // some warning was emitted, log the error and keep chuging along
+	    sLog.error (message);
+	}
+    }
+
+#if !NDEBUG
+    glObjectLabel (GL_PROGRAM, programID, -1, shaderName.c_str ());
+    glObjectLabel (GL_SHADER, vertexShaderID, -1, (shaderName + ".vert").c_str ());
+    glObjectLabel (GL_SHADER, fragmentShaderID, -1, (shaderName + ".frag").c_str ());
+#endif /* DEBUG */
+
+    releaseShaders ();
+    return programID;
+}
+
+void CPass::rebuildProgram () {
+    // the shader built for the new formats only gives the program its text: the uniforms the build registered from
+    // the first shader's parameters point into that one, and its parameters are the same (read from every #if branch)
+    const auto formats = std::make_shared<std::map<int, CompiledFormat>> ();
+    GLuint programID = 0;
+    try {
+	const std::unique_ptr<Render::Shaders::Shader> shader (this->buildShader (formats));
+	programID = this->linkProgram (*shader, this->m_programID);
+    } catch (const std::exception& ex) {
+	// the slot reads the new texture in the old format, as before a rebuild existed
+	sLog.error ("CPass: the program of ", this->m_pass.shader, " for a slot's new texture format failed: ", ex.what ());
+	return;
+    }
+
+    const GLuint old = this->m_programID;
+    this->m_programID = programID;
+    this->m_compiledFormats = std::move (*formats);
+    this->m_samplerUsed.clear ();
+    for (auto* uniform : this->m_uniforms | std::views::values) {
+	uniform->id = glGetUniformLocation (programID, uniform->name.c_str ());
+    }
+    for (auto* uniform : this->m_referenceUniforms | std::views::values) {
+	uniform->id = glGetUniformLocation (programID, uniform->name.c_str ());
+    }
+    // a uniform only the new combo reads: a sampler, or a material parameter at its default (a registration made
+    // where its location was -1 was dropped, as at the build)
+    GLint count = 0;
+    glGetProgramiv (programID, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint i = 0; i < count; i++) {
+	GLchar name[256];
+	GLsizei length = 0;
+	GLint size = 0;
+	GLenum type = 0;
+	glGetActiveUniform (programID, static_cast<GLuint> (i), sizeof (name), &length, &size, &type, name);
+	const std::string uniform (name, static_cast<size_t> (length));
+	if (this->m_uniforms.contains (uniform) || this->m_referenceUniforms.contains (uniform)) {
+	    continue;
+	}
+	if (uniform.size () == 10 && uniform.starts_with ("g_Texture") && std::isdigit (static_cast<unsigned char> (uniform[9]))) {
+	    this->addUniform (uniform, uniform[9] - '0');
+	    continue;
+	}
+	for (const auto* unit : { &this->m_shader->getVertex (), &this->m_shader->getFragment () }) {
+	    const auto& parameters = unit->getParameters ();
+	    if (const auto it = std::ranges::find_if (parameters, [&uniform] (const ShaderVariable* parameter) {
+		    return parameter->getName () == uniform;
+		});
+		it != parameters.end ()) {
+		this->addUniform (*it);
+		break;
+	    }
+	}
+    }
+    this->g_Texture0Rotation = glGetUniformLocation (programID, "g_Texture0Rotation");
+    this->g_Texture0Translation = glGetUniformLocation (programID, "g_Texture0Translation");
+    glDeleteProgram (old);
 }
 
 void CPass::setupAttributes () {

@@ -115,7 +115,8 @@ private:
 	UniformEntry (const GLint id, std::string name, UniformType type, const void* value, int count) :
 	    id (id), name (std::move (name)), type (type), value (value), count (count) { }
 
-	const GLint id;
+	/** its location in the program (rebuildProgram moves it to the new one) */
+	GLint id;
 	std::string name;
 	UniformType type;
 	const void* value;
@@ -127,7 +128,8 @@ private:
 	ReferenceUniformEntry (const GLint id, std::string name, UniformType type, const void** value) :
 	    id (id), name (std::move (name)), type (type), value (value) { }
 
-	const GLint id;
+	/** its location in the program (rebuildProgram moves it to the new one) */
+	GLint id;
 	std::string name;
 	UniformType type;
 	const void** value;
@@ -151,8 +153,21 @@ private:
 	glm::vec4 rotation = { 0.0f, 0.0f, 0.0f, 0.0f };
     };
 
+    /** the format a `formatcombo` / `components` slot's texture had when the program was compiled */
+    struct CompiledFormat {
+	/** the sampler's own default texture (shaderFormatOf's `defaultName`) */
+	std::string defaultName;
+	Render::Shaders::ResolvedTexture texture;
+    };
+
     static GLuint compileShader (const char* shader, GLuint type);
     void setupShaders ();
+    /** The pass's shader, the format of each slot a combo reads recorded into `formats` */
+    [[nodiscard]] Render::Shaders::Shader* buildShader (const std::shared_ptr<std::map<int, CompiledFormat>>& formats);
+    /** `shader` compiled and linked; with `attribsOf`, each attribute keeps the location it has in that program */
+    [[nodiscard]] GLuint linkProgram (Render::Shaders::Shader& shader, GLuint attribsOf = 0) const;
+    /** A slot's texture changed format (rebindUserTextures): the program again, with that slot's TEX<n>FORMAT */
+    void rebuildProgram ();
     void setupShaderVariables ();
     void setupUniforms ();
     void setupTextureUniforms ();
@@ -263,6 +278,8 @@ private:
     std::atomic<bool> m_userTexturesChanged = false;
 
     Render::Shaders::Shader* m_shader = nullptr;
+    /** what each slot whose format a combo reads had when the program was compiled, by unit */
+    std::map<int, CompiledFormat> m_compiledFormats = {};
 
     std::shared_ptr<const CFBO> m_drawTo = nullptr;
     /** this render's copy of m_drawTo, for a texture unit that samples it (taken once per render) */
