@@ -372,7 +372,6 @@ private:
     int m_spritesheetCols { 0 };
     int m_spritesheetRows { 0 };
     int m_spritesheetFrames { 0 };
-    float m_spritesheetDuration { 1.0f };
 
     // Material shader constants
     float m_overbright { 1.0f };

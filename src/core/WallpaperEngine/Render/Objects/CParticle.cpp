@@ -178,8 +178,6 @@ void CParticle::setup () {
 	m_spritesheetCols = static_cast<int> (texture->getSpritesheetCols ());
 	m_spritesheetRows = static_cast<int> (texture->getSpritesheetRows ());
 	m_spritesheetFrames = static_cast<int> (texture->getSpritesheetFrames ());
-
-	m_spritesheetDuration = texture->getSpritesheetDuration ();
     }
 
     setupEmitters ();
@@ -832,9 +830,6 @@ void CParticle::update (float dt) {
 	auto& p = m_particles[i];
 
 	if (m_spritesheetFrames > 0) {
-	    float lifetimePos = p.getLifetimePos ();
-	    float animSpeed = m_particle.sequenceMultiplier > 0.0f ? m_particle.sequenceMultiplier : 1.0f;
-
 	    if (m_particle.animationMode == "randomframe") {
 		if (p.frame < 0.0f) {
 		    // one draw from the scene's random source per particle (WE: the spawn's own random value,
@@ -843,20 +838,14 @@ void CParticle::update (float dt) {
 		    std::uniform_int_distribution<int> dist (0, m_spritesheetFrames - 1);
 		    p.frame = static_cast<float> (dist (m_rng));
 		}
-	    } else if (m_particle.animationMode == "once") {
-		p.frame = std::min (
-		    lifetimePos * m_spritesheetFrames * animSpeed, static_cast<float> (m_spritesheetFrames - 1)
-		);
 	    } else {
-		if (m_spritesheetDuration > 0.0f) {
-		    float timeInCycle = std::fmod (p.age * animSpeed, m_spritesheetDuration);
-		    float cyclePos = timeInCycle / m_spritesheetDuration;
-		    p.frame = std::fmod (cyclePos * m_spritesheetFrames, static_cast<float> (m_spritesheetFrames));
-		} else {
-		    p.frame = std::fmod (
-			lifetimePos * m_spritesheetFrames * animSpeed, static_cast<float> (m_spritesheetFrames)
-		    );
-		}
+		// every mode but randomframe is WE's sequence (2.8.485 asm 0x1401f33a7 knows no other): the sheet plays
+		// `sequencemultiplier` times over the particle's lifetime, the shader taking the fraction
+		// (common_particles.h ComputeSpriteFrame); the sheet's own frame times play no part ("Duration … has
+		// no effect on particle systems", WE's sprite-sheet tutorial). Guard: host_api_test
+		// sprite_sheet_plays_over_the_lifetime
+		const float plays = p.getLifetimePos () * m_particle.sequenceMultiplier;
+		p.frame = (plays - std::floor (plays)) * static_cast<float> (m_spritesheetFrames);
 	    }
 	}
     }
