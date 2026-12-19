@@ -1801,6 +1801,10 @@ void CScene::updateCamera () {
 	if (this->isEffectivelyVisible (object)) {
 	    zoom *= object.cameraZoom->value->getFloat ();
 	    cameraObject = true;
+	    // its world position is the eye (GH 0x140175620 in 2.8.797: the camera's world translation → the scene's
+	    // eye, as in 3D). The 2D default eye is 0 0 0, so origin 0 0 frames the canvas and the origin pans the view
+	    // in scene units, y up: a script or user property moving it moves the view live
+	    cameraPosition += glm::vec2 (this->worldMatrixOf (object)[3]);
 	    break;
 	}
     }
@@ -1839,9 +1843,11 @@ void CScene::updateCamera () {
 	}
     }
 
-    // the view: zoom about the scene's centre, then the camera position. LWE's world has the centre at 0 and y down
-    glm::mat4 adjust = glm::scale (glm::mat4 (1.0f), glm::vec3 (zoom, zoom, 1.0f));
-    adjust = glm::translate (adjust, glm::vec3 (-cameraPosition.x, cameraPosition.y, 0.0f));
+    // the view: zoom about the scene's centre, then the camera position, which is the eye of WE's view matrix and
+    // so moves the zoomed picture by scene units (WE's 2D matrix is view · T(c) · S(zoom) · T(−c)). LWE's world has
+    // the centre at 0 and y down
+    glm::mat4 adjust = glm::translate (glm::mat4 (1.0f), glm::vec3 (-cameraPosition.x, cameraPosition.y, 0.0f));
+    adjust = glm::scale (adjust, glm::vec3 (zoom, zoom, 1.0f));
     this->m_camera->setViewAdjust (adjust);
 }
 
