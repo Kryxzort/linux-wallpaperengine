@@ -850,6 +850,11 @@ void CPass::setModelMatrix (const glm::mat4* model) { this->m_modelMatrix = mode
 
 void CPass::setLayerModelMatrix (const glm::mat4* layerModel) { this->m_layerModelMatrix = layerModel; }
 
+void CPass::setEffectTextureProjection (const glm::mat4* projection, const glm::mat4* inverse) {
+    this->m_effectTextureProjection = projection;
+    this->m_effectTextureProjectionInverse = inverse;
+}
+
 void CPass::setViewProjectionMatrix (const glm::mat4* viewProjection) { this->m_viewProjectionMatrix = viewProjection; }
 
 void CPass::setBlendingMode (BlendingMode blendingmode) { this->m_blendingmode = blendingmode; }
@@ -1377,8 +1382,13 @@ void CPass::setupUniforms () {
     // the smoothed parallax position over the scene size, 0..1 (WE uniform 0x72, GH 0x14010a0e0; written by the
     // camera update GH 0x1401b8af0)
     this->addUniform ("g_ParallaxPosition", scene.getParallaxPosition ());
-    this->addUniform ("g_EffectTextureProjectionMatrix", glm::mat4 (1.0));
-    this->addUniform ("g_EffectTextureProjectionMatrixInverse", glm::mat4 (1.0));
+    // WE's uniforms 0x17/0x18 (GH 0x14031d9a0 reads ctx +0x9f0, case 0x18 its inverse): the effect pass's quad,
+    // -1..1, onto the screen where the layer's texture lands. GH 0x140236630 writes it as the layer's MVP (image
+    // +0x3fc, ctx +0x8f0 at the layer's draw GH 0x140233a10) with its x and y rows scaled by the layer's size / 2
+    // (+0x3a4/+0x3a8 · 0.5): cursorripple, iris_movement and depthparallax take the pointer or the parallax into the
+    // layer's own texture with the inverse
+    this->addUniform ("g_EffectTextureProjectionMatrix", &this->m_effectTextureProjection);
+    this->addUniform ("g_EffectTextureProjectionMatrixInverse", &this->m_effectTextureProjectionInverse);
     this->addUniform ("g_TexelSize", glm::vec2 (1.0 / scene.getWidth (), 1.0 / scene.getHeight ()));
     this->addUniform ("g_TexelSizeHalf", glm::vec2 (0.5 / scene.getWidth (), 0.5 / scene.getHeight ()));
     // left and right are their own channels (WE uniforms 0x69-0x6e read the left then the right half of the

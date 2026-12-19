@@ -1586,6 +1586,7 @@ void CImage::setupPasses () {
 
 	pass->setModelMatrix (pass == this->m_fogPass ? &this->m_layerModelMatrix : &this->m_modelMatrix);
 	pass->setLayerModelMatrix (&this->m_layerModelMatrix);
+	pass->setEffectTextureProjection (&this->m_effectTextureProjection, &this->m_effectTextureProjectionInverse);
 	pass->setViewProjectionMatrix (&this->m_viewProjectionMatrix);
 
 	writesToTarget = this->configurePassTarget (pass, drawTo, asInput, effectInput, inTargetEffectSequence);
@@ -2198,6 +2199,20 @@ void CImage::updateWorldPosition () {
     this->m_modelViewProjectionScreen
 	= this->getScene ().getCamera ().getWorldViewProjection () * this->getScene ().worldMatrixOf (this->getImage ());
     this->m_modelViewProjectionScreenInverse = glm::inverse (this->m_modelViewProjectionScreen);
+    this->updateEffectTextureProjection (left, bottom, right, top);
+}
+
+void CImage::updateEffectTextureProjection (float left, float bottom, float right, float top) {
+    // the effect pass's x -1..1 onto left..right and y -1..1 onto the texture's last row..first row (WE's quad: y up,
+    // v 0 at the top), through the layer's screen MVP; LWE's clip y points down (row 0 of the scene target is its
+    // top), WE's up. A layer that fills the screen, unturned, gets the identity: the matrix LWE gave every layer
+    const glm::mat4 quad = glm::scale (
+	glm::translate (glm::mat4 (1.0f), glm::vec3 ((left + right) / 2.0f, (bottom + top) / 2.0f, 0.0f)),
+	glm::vec3 ((right - left) / 2.0f, (top - bottom) / 2.0f, 1.0f)
+    );
+    this->m_effectTextureProjection
+	= glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f)) * this->m_modelViewProjectionScreen * quad;
+    this->m_effectTextureProjectionInverse = glm::inverse (this->m_effectTextureProjection);
 }
 
 void CImage::updateScreenSpacePosition () {
@@ -2240,6 +2255,8 @@ void CImage::updateScreenSpacePosition () {
 
     this->m_modelViewProjectionScreen = mvp;
     this->m_modelViewProjectionScreenInverse = glm::inverse (mvp);
+    // m_pos: the quad's left, its texture's last row, right, first row (uploadGeometryBuffers)
+    this->updateEffectTextureProjection (this->m_pos.x, this->m_pos.y, this->m_pos.z, this->m_pos.w);
     if (this->getImage ().model->passthrough) {
 	this->m_modelViewProjectionCopy = this->m_modelViewProjectionScreen;
 	this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;

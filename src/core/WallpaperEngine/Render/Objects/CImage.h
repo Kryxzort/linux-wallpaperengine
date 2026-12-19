@@ -167,6 +167,11 @@ protected:
     void updateWorldPosition ();
     /** The view-projection of a layer over the screen: the camera's, a 3D scene's 2D one */
     [[nodiscard]] glm::mat4 screenViewProjection () const;
+    /**
+     * g_EffectTextureProjectionMatrix(Inverse) from the screen MVP just set: the quad given by its edges in the space
+     * that MVP takes (`top` the edge with the texture's first row) and WE's clip y (up)
+     */
+    void updateEffectTextureProjection (float left, float bottom, float right, float top);
 
 private:
     bool loadPuppetMesh (const glm::vec2& size);
@@ -266,6 +271,9 @@ private:
     glm::mat4 m_modelMatrix = {};
     /** g_LayerModelMatrix (CPass::setLayerModelMatrix) */
     glm::mat4 m_layerModelMatrix = glm::mat4 (1.0f);
+    /** g_EffectTextureProjectionMatrix and its inverse (CPass::setEffectTextureProjection) */
+    glm::mat4 m_effectTextureProjection = glm::mat4 (1.0f);
+    glm::mat4 m_effectTextureProjectionInverse = glm::mat4 (1.0f);
     glm::mat4 m_viewProjectionMatrix = {};
 
     /**
