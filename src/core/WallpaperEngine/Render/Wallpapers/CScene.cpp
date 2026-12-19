@@ -1843,11 +1843,11 @@ void CScene::updateCamera () {
 	}
     }
 
-    // the view: zoom about the scene's centre, then the camera position, which is the eye of WE's view matrix and
-    // so moves the zoomed picture by scene units (WE's 2D matrix is view · T(c) · S(zoom) · T(−c)). LWE's world has
-    // the centre at 0 and y down
-    glm::mat4 adjust = glm::translate (glm::mat4 (1.0f), glm::vec3 (-cameraPosition.x, cameraPosition.y, 0.0f));
-    adjust = glm::scale (adjust, glm::vec3 (zoom, zoom, 1.0f));
+    // the view: zoom about the scene's centre, then the camera position. The camera moves before the zoom, so the
+    // picture moves by the camera position times the zoom (WE's captures of 3042492564 and 3516174947 with a moved
+    // camera object). LWE's world has the centre at 0 and y down
+    glm::mat4 adjust = glm::scale (glm::mat4 (1.0f), glm::vec3 (zoom, zoom, 1.0f));
+    adjust = glm::translate (adjust, glm::vec3 (-cameraPosition.x, cameraPosition.y, 0.0f));
     this->m_camera->setViewAdjust (adjust);
 }
 
