@@ -335,16 +335,20 @@ ObjectParser::parseImage (const JSON& it, const Project& project, ObjectData bas
 	auto& firstPass = **result->model->material->passes.begin ();
 	const auto instanceTextures = instance->optional ("textures");
 
+	// the instance's slots replace the material's (solidlayer_instance materials hold util/white in slot 0, which
+	// detectTexture takes as the layer's picture); its usertextures still sit over them in CPass, a set one winning
 	if (instanceTextures.has_value ()) {
-	    const auto parsed = TextureParser::parseTextureMap (*instanceTextures);
-	    firstPass.textures.insert (parsed.begin (), parsed.end ());
+	    for (const auto& [index, texture] : TextureParser::parseTextureMap (*instanceTextures)) {
+		firstPass.textures.insert_or_assign (index, texture);
+	    }
 	}
 
 	const auto instanceUserTextures = instance->optional ("usertextures");
 
 	if (instanceUserTextures.has_value ()) {
-	    const auto parsed = TextureParser::parseTextureMap (*instanceUserTextures);
-	    firstPass.usertextures.insert (parsed.begin (), parsed.end ());
+	    for (const auto& [index, texture] : TextureParser::parseTextureMap (*instanceUserTextures)) {
+		firstPass.usertextures.insert_or_assign (index, texture);
+	    }
 	}
     }
 
