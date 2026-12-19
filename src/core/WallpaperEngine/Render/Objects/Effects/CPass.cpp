@@ -1389,8 +1389,10 @@ void CPass::setupUniforms () {
     // layer's own texture with the inverse
     this->addUniform ("g_EffectTextureProjectionMatrix", &this->m_effectTextureProjection);
     this->addUniform ("g_EffectTextureProjectionMatrixInverse", &this->m_effectTextureProjectionInverse);
-    this->addUniform ("g_TexelSize", glm::vec2 (1.0 / scene.getWidth (), 1.0 / scene.getHeight ()));
-    this->addUniform ("g_TexelSizeHalf", glm::vec2 (0.5 / scene.getWidth (), 0.5 / scene.getHeight ()));
+    // one and half a pixel of the screen the scene shows on, in every pass and live (WE's cases 6 / 7 divide by the
+    // window's size, render context +0x7c: CScene::getTexelSize)
+    this->addUniform ("g_TexelSize", scene.getTexelSize ());
+    this->addUniform ("g_TexelSizeHalf", scene.getTexelSizeHalf ());
     // left and right are their own channels (WE uniforms 0x69-0x6e read the left then the right half of the
     // 16/32/64-band buffers, GH 0x14010a0e0)
     using Audio::PlaybackRecorder;

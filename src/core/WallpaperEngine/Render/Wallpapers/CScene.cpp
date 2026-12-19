@@ -118,6 +118,8 @@ CScene::CScene (const Wallpaper& wallpaper, RenderContext& context, AudioContext
 
     const uint32_t sceneWidth = this->m_camera->getWidth ();
     const uint32_t sceneHeight = this->m_camera->getHeight ();
+    // the passes built below point at it: the scene's own size until a host hints its screen
+    this->updateTexelSize ();
 
     // WE's shadow atlas starts at 2 x 2 (GH 0x1401bf270 creates it so, and recreates it bigger when the shadow
     // lights' tiles don't fit) and is a depth texture the lit materials sample by comparison. It was a scene-sized
@@ -677,10 +679,21 @@ void CScene::setScreenSize (int width, int height) {
     }
     const glm::vec2 before = this->getScreenSize ();
     this->m_screenSize = { width, height };
+    this->updateTexelSize ();
     if (before != this->getScreenSize ()) {
 	this->getScriptEngine ().notifyResizeScreen (this->getScreenSize ());
     }
 }
+
+void CScene::updateTexelSize () {
+    const glm::vec2 screen = glm::max (this->getScreenSize (), glm::vec2 (1.0f));
+    this->m_texelSize = 1.0f / screen;
+    this->m_texelSizeHalf = 0.5f / screen;
+}
+
+const glm::vec2* CScene::getTexelSize () const { return &this->m_texelSize; }
+
+const glm::vec2* CScene::getTexelSizeHalf () const { return &this->m_texelSizeHalf; }
 
 glm::vec2 CScene::getCursorScreenPosition () const {
     const glm::vec2 scene (this->getWidth (), this->getHeight ());

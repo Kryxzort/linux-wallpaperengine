@@ -58,6 +58,14 @@ public:
     [[nodiscard]] glm::vec2 getScreenSize () const;
     void setScreenSize (int width, int height);
     /**
+     * `g_TexelSize` / `g_TexelSizeHalf`: one and half a pixel of the screen (getScreenSize), the same in every pass.
+     * WE 2.8.797's uniform cases 6 / 7 (GH 0x14031d9a0) divide (1, 1) / (0.5, 0.5) by the render context's +0x7c,
+     * the window's client size: only the window's resize (GH 0x14016b870, from WM_SIZE and the window's setup)
+     * writes it, never a pass or a render target
+     */
+    [[nodiscard]] const glm::vec2* getTexelSize () const;
+    [[nodiscard]] const glm::vec2* getTexelSizeHalf () const;
+    /**
      * The pointer in screen pixels (IInput.cursorScreenPosition, "the cursor on the screen in pixels"), x right, y
      * down: the host shows the scene covering the screen (scaled to cover, centred, the overflow cut). Inferred: the
      * cover mapping is liascape's, the y direction Windows' screen coordinates
@@ -260,6 +268,10 @@ protected:
 private:
     /** the host's screen size (0: none given) */
     glm::ivec2 m_screenSize = { 0, 0 };
+    /** what getTexelSize / getTexelSizeHalf point at, kept in step with the screen by updateTexelSize */
+    glm::vec2 m_texelSize = { 1.0f, 1.0f };
+    glm::vec2 m_texelSizeHalf = { 0.5f, 0.5f };
+    void updateTexelSize ();
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);
