@@ -247,11 +247,12 @@ protected:
     /** The camera update (WE GH 0x1401b8af0): shake, the active camera object's zoom, general.zoom, the parallax */
     void updateCamera ();
     /**
-     * Camera paths (GH 0x1401b8af0): the frame's sample of `camera.paths`, advanced by dt; false without paths.
-     * Sets m_fadeAlpha (camerafade, GH 0x1401afbf0)
+     * Camera paths (GH 0x1401b8af0): the frame's sample of `camera.paths`, advanced by dt; false without paths
      */
     bool samplePath (float dt, SceneData::Camera::PathKey& out);
-    /** camerafade's overlay: fade.json's colour (the `schemecolor` property · 0.7) at m_fadeAlpha over the scene */
+    /** camerafade's alpha (GH 0x14016bd90 in 2.8.797) from the path clock: 0 without the flag or paths */
+    float fadeAlpha () const;
+    /** camerafade's overlay: fade.json's colour (the `schemecolor` property · 0.7) at fadeAlpha over the scene */
     void renderFade ();
     /** Packs the 3D scene's lights for this frame (getLights), and lays out the shadow atlas (getShadowViews) */
     void updateLights ();
@@ -340,7 +341,6 @@ private:
     size_t m_pathIndex = 0;
     size_t m_pathKey = 0;
     float m_pathTime = 0.0f;
-    float m_fadeAlpha = 0.0f;
     GLuint m_fadeProgram = 0;
     glm::vec2 m_parallaxPositionNormalized = { 0.5f, 0.5f };
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;

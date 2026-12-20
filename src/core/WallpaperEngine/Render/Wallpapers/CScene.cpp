@@ -1589,7 +1589,6 @@ const CScene::SceneLights& CScene::getLights () const { return this->m_lights; }
 
 bool CScene::samplePath (float dt, SceneData::Camera::PathKey& out) {
     const auto& paths = this->getScene ().camera.paths;
-    this->m_fadeAlpha = 0.0f;
     if (paths.empty ()) {
 	return false;
     }
@@ -1647,24 +1646,33 @@ bool CScene::samplePath (float dt, SceneData::Camera::PathKey& out) {
 	    this->m_pathKey = next;
 	}
     }
-
-    // camerafade (GH 0x1401afbf0): over the last 0.5 s of the path the scene fades out, over its first 0.5 s in
-    if (this->getScene ().camera.fade != nullptr && this->getScene ().camera.fade->value->getBool ()) {
-	const auto& now = paths[this->m_pathIndex];
-	const float remaining = now.duration - this->m_pathTime;
-	float fade = 0.0f;
-	if (remaining < 0.5f) {
-	    fade = 1.0f - 2.0f * remaining;
-	} else if (remaining > now.duration - 0.5f) {
-	    fade = 1.0f - 2.0f * (now.duration - remaining);
-	}
-	this->m_fadeAlpha = glm::clamp (fade, 0.0f, 1.0f);
-    }
     return true;
 }
 
+float CScene::fadeAlpha () const {
+    // WE 2.8.797's fade draw (GH 0x14016bd90) tests only the flag and a non-empty camera.paths, and reads the path
+    // clock wherever the path update (GH 0x140175620) left it: an active camera object holds that clock, at 0 from the
+    // start, so the fade stays at 1 and fade.json's colour covers the scene (WE's capture of 1174926427 with a path
+    // and a camera object). Over the last 0.5 s of a path the scene fades out, over its first 0.5 s in
+    const auto& camera = this->getScene ().camera;
+    if (camera.fade == nullptr || !camera.fade->value->getBool () || camera.paths.empty ()
+	|| this->m_pathIndex >= camera.paths.size ()) {
+	return 0.0f;
+    }
+    const float duration = camera.paths[this->m_pathIndex].duration;
+    float remaining = duration - this->m_pathTime;
+    if (remaining >= 0.5f) {
+	if (remaining <= duration - 0.5f) {
+	    return 0.0f;
+	}
+	remaining = duration - remaining;
+    }
+    return glm::clamp (1.0f - 2.0f * remaining, 0.0f, 1.0f);
+}
+
 void CScene::renderFade () {
-    if (this->m_fadeAlpha <= 0.0f) {
+    const float alpha = this->fadeAlpha ();
+    if (alpha <= 0.0f) {
 	return;
     }
     if (this->m_fadeProgram == 0) {
@@ -1700,14 +1708,13 @@ void CScene::renderFade () {
     glColorMask (true, true, true, false);
     glUseProgram (this->m_fadeProgram);
     glUniform4f (glGetUniformLocation (this->m_fadeProgram, "u_Color"), tint.r * 0.7f, tint.g * 0.7f, tint.b * 0.7f,
-		 this->m_fadeAlpha);
+		 alpha);
     glDrawArrays (GL_TRIANGLES, 0, 3);
     glColorMask (true, true, true, true);
 }
 
 void CScene::updateCamera () {
     const auto& camera = this->getScene ().camera;
-    this->m_fadeAlpha = 0.0f;
 
     if (this->m_camera->isPerspective ()) {
 	// a 3D scene's view (GH 0x1401b8af0): the active camera object's — the last visible one — places the eye at
