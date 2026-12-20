@@ -689,11 +689,14 @@ void CScene::updateTexelSize () {
     const glm::vec2 screen = glm::max (this->getScreenSize (), glm::vec2 (1.0f));
     this->m_texelSize = 1.0f / screen;
     this->m_texelSizeHalf = 0.5f / screen;
+    this->m_screen = { screen.x, screen.y, screen.x / screen.y };
 }
 
 const glm::vec2* CScene::getTexelSize () const { return &this->m_texelSize; }
 
 const glm::vec2* CScene::getTexelSizeHalf () const { return &this->m_texelSizeHalf; }
+
+const glm::vec3* CScene::getScreen () const { return &this->m_screen; }
 
 glm::vec2 CScene::getCursorScreenPosition () const {
     const glm::vec2 scene (this->getWidth (), this->getHeight ());

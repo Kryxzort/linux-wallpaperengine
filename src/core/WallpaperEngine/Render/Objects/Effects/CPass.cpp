@@ -1393,6 +1393,8 @@ void CPass::setupUniforms () {
     // window's size, render context +0x7c: CScene::getTexelSize)
     this->addUniform ("g_TexelSize", scene.getTexelSize ());
     this->addUniform ("g_TexelSizeHalf", scene.getTexelSizeHalf ());
+    // the screen itself, (w, h, w / h): WE's case 8 reads the field the two above divide by
+    this->addUniform ("g_Screen", scene.getScreen ());
     // left and right are their own channels (WE uniforms 0x69-0x6e read the left then the right half of the
     // 16/32/64-band buffers, GH 0x14010a0e0)
     using Audio::PlaybackRecorder;

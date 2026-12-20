@@ -66,6 +66,10 @@ public:
     [[nodiscard]] const glm::vec2* getTexelSize () const;
     [[nodiscard]] const glm::vec2* getTexelSizeHalf () const;
     /**
+     * `g_Screen`: (w, h, w / h) of the same screen (uniform case 8 reads the same field, render context +0x7c)
+     */
+    [[nodiscard]] const glm::vec3* getScreen () const;
+    /**
      * The pointer in screen pixels (IInput.cursorScreenPosition, "the cursor on the screen in pixels"), x right, y
      * down: the host shows the scene covering the screen (scaled to cover, centred, the overflow cut). Inferred: the
      * cover mapping is liascape's, the y direction Windows' screen coordinates
@@ -272,6 +276,7 @@ private:
     /** what getTexelSize / getTexelSizeHalf point at, kept in step with the screen by updateTexelSize */
     glm::vec2 m_texelSize = { 1.0f, 1.0f };
     glm::vec2 m_texelSizeHalf = { 0.5f, 0.5f };
+    glm::vec3 m_screen = { 1.0f, 1.0f, 1.0f };
     void updateTexelSize ();
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
