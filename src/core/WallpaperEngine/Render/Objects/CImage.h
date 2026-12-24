@@ -168,6 +168,11 @@ protected:
     /** The view-projection of a layer over the screen: the camera's, a 3D scene's 2D one */
     [[nodiscard]] glm::mat4 screenViewProjection () const;
     /**
+     * The screen pass's g_ModelMatrix / g_ViewProjectionMatrix for a layer drawn in LWE's 2D scene space (x − w/2,
+     * h/2 − y): `viewProjection` · `sceneModel` is its screen MVP, the model WE's world pixels (y up)
+     */
+    void setScreenMatrices (const glm::mat4& viewProjection, const glm::mat4& sceneModel);
+    /**
      * g_EffectTextureProjectionMatrix(Inverse) from the screen MVP just set: the quad given by its edges in the space
      * that MVP takes (`top` the edge with the texture's first row) and WE's clip y (up)
      */
@@ -275,6 +280,12 @@ private:
     glm::mat4 m_effectTextureProjection = glm::mat4 (1.0f);
     glm::mat4 m_effectTextureProjectionInverse = glm::mat4 (1.0f);
     glm::mat4 m_viewProjectionMatrix = {};
+    /**
+     * g_ModelMatrix and g_ViewProjectionMatrix of a pass that draws onto the screen (setScreenMatrices): their product
+     * is m_modelViewProjectionScreen, the model WE's world matrix of the layer
+     */
+    glm::mat4 m_screenModelMatrix = glm::mat4 (1.0f);
+    glm::mat4 m_screenViewProjectionMatrix = glm::mat4 (1.0f);
 
     /**
      * A passthrough layer's group target: the background behind it (copybackground, WE's default) or transparent, then

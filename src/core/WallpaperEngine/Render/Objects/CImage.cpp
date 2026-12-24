@@ -387,6 +387,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	= glm::vec3 ((this->m_pos.x + this->m_pos.z) / 2.0f, (this->m_pos.y + this->m_pos.w) / 2.0f, 0.0f);
 
     this->m_modelViewProjectionScreen = this->screenViewProjection ();
+    this->setScreenMatrices (this->m_modelViewProjectionScreen, glm::mat4 (1.0f));
 
     if (this->getImage ().model->passthrough) {
 	this->m_modelViewProjectionCopy = this->m_modelViewProjectionScreen;
@@ -1597,6 +1598,10 @@ void CImage::setupPasses () {
 	    drawTo = this->getScene ().getTargetFor (this->m_image);
 	    projection = &this->m_modelViewProjectionScreen;
 	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
+	    // genericimage4 with LIGHTING places the quad by g_ModelMatrix, then g_ViewProjectionMatrix (2721146775's
+	    // `doodlebob`): onto the screen they are the screen MVP's two halves, not the off-screen draws' ortho
+	    pass->setModelMatrix (&this->m_screenModelMatrix);
+	    pass->setViewProjectionMatrix (&this->m_screenViewProjectionMatrix);
 	}
 
 	// a shape: every pass draws its quad straight into the scene (GH 0x140285b70), reading no layer picture
@@ -1606,6 +1611,8 @@ void CImage::setupPasses () {
 	    drawTo = this->getScene ().getTargetFor (this->m_image);
 	    projection = &this->m_modelViewProjectionScreen;
 	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
+	    pass->setModelMatrix (&this->m_screenModelMatrix);
+	    pass->setViewProjectionMatrix (&this->m_screenViewProjectionMatrix);
 	    pass->setDestination (drawTo);
 	    pass->setInput (this->getTexture ());
 	    pass->setPreviousInput (nullptr);
@@ -2164,6 +2171,15 @@ glm::mat4 CImage::screenViewProjection () const {
 	* (this->getImage ().model->fullscreen ? camera.getUnadjustedLookAt () : camera.getLookAt ());
 }
 
+void CImage::setScreenMatrices (const glm::mat4& viewProjection, const glm::mat4& sceneModel) {
+    const float w = static_cast<float> (this->getScene ().getWidth ());
+    const float h = static_cast<float> (this->getScene ().getHeight ());
+    const glm::mat4 toWorld
+	= glm::translate (glm::mat4 (1.0f), glm::vec3 (w / 2.0f, h / 2.0f, 0.0f)) * glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
+    this->m_screenModelMatrix = toWorld * sceneModel;
+    this->m_screenViewProjectionMatrix = viewProjection * glm::inverse (toWorld);
+}
+
 void CImage::updateWorldPosition () {
     const glm::vec2 size = this->m_size;
     // the quad in the layer's own space (x right, y up, its pixels), its centre at the origin or moved by
@@ -2196,8 +2212,9 @@ void CImage::updateWorldPosition () {
     glBindBuffer (GL_ARRAY_BUFFER, this->m_sceneSpacePosition);
     glBufferData (GL_ARRAY_BUFFER, sizeof (position), position, GL_DYNAMIC_DRAW);
 
-    this->m_modelViewProjectionScreen
-	= this->getScene ().getCamera ().getWorldViewProjection () * this->getScene ().worldMatrixOf (this->getImage ());
+    this->m_screenModelMatrix = this->getScene ().worldMatrixOf (this->getImage ());
+    this->m_screenViewProjectionMatrix = this->getScene ().getCamera ().getWorldViewProjection ();
+    this->m_modelViewProjectionScreen = this->m_screenViewProjectionMatrix * this->m_screenModelMatrix;
     this->m_modelViewProjectionScreenInverse = glm::inverse (this->m_modelViewProjectionScreen);
     this->updateEffectTextureProjection (left, bottom, right, top);
 }
@@ -2249,10 +2266,12 @@ void CImage::updateScreenSpacePosition () {
     // the mouse parallax moves the object in the world, after its own transform (WE: view · translate(offset), GH
     // 0x1401b9b50); WE's y is up, this world's y is down
     const glm::vec2 parallax = this->getScene ().getParallaxOffset (this->getImage ());
-    const glm::mat4 mvp = (perspective ? this->getScene ().getCamera ().getPerspective2DViewProjection ()
-				       : this->screenViewProjection ())
-	* glm::translate (glm::mat4 (1.0f), glm::vec3 (parallax.x, -parallax.y, 0.0f)) * rotModel;
+    const glm::mat4 viewProjection = perspective ? this->getScene ().getCamera ().getPerspective2DViewProjection ()
+						 : this->screenViewProjection ();
+    const glm::mat4 sceneModel = glm::translate (glm::mat4 (1.0f), glm::vec3 (parallax.x, -parallax.y, 0.0f)) * rotModel;
+    const glm::mat4 mvp = viewProjection * sceneModel;
 
+    this->setScreenMatrices (viewProjection, sceneModel);
     this->m_modelViewProjectionScreen = mvp;
     this->m_modelViewProjectionScreenInverse = glm::inverse (mvp);
     // m_pos: the quad's left, its texture's last row, right, first row (uploadGeometryBuffers)
