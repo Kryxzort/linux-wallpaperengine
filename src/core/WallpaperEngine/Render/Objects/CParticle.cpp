@@ -203,7 +203,7 @@ void CParticle::setup () {
 	    }
 	}
     }
-    m_hasColor = m_referenceColorRandom != nullptr || m_referenceColorChange != nullptr;
+    m_hasColorInitializer = m_referenceColorRandom != nullptr;
 
     // Setup control points (max 8)
     m_controlPoints.resize (8);
@@ -655,16 +655,20 @@ void CParticle::patchColor () {
     const glm::vec3 diff = glm::abs (colorn - reference);
     m_tint = m_particle.instanceOverride.colornSet && (m_particle.flags & 8) == 0 && colorn.r >= 0.0f
 	  && (diff.r >= 0.0035294118f || diff.g >= 0.0035294118f || diff.b >= 0.0035294118f);
-    // a system without a colour source is tinted by its spawn colour (template flag 0x200000). The spawn colour is
-    // WE's system colour (system +0x3e8…+0x3f0), which every particle starts from and the colour initializers
+    // a system without a colour initializer is tinted by its spawn colour (template flag 0x200000). The spawn colour
+    // is WE's system colour (system +0x3e8…+0x3f0), which every particle starts from and the colour initializers
     // multiply: the override's `brightness` when the renderer runs HDR (flag 0x2000) and the colour overrides aren't
     // disabled (flags 8), else 1, times colorn where it tints such a system (GH 0x1401de1f0 head, 2.8.797). So an HDR
     // scene's bright dust goes past 1 and reaches its bloom (3509243656's stars, brightness 2 and 4).
-    // Guard: host_api_test particle_brightness_scales_an_hdr_scenes_colour
+    // A colorchange is an operator, not an initializer: a system coloured only by one starts from colorn as well,
+    // and its ramp is shifted on top (2679885269's stock torches: WE's light is the shifted ramp × colorn; starting
+    // them from white stacks their desaturated ramps to a white core).
+    // Guards: host_api_test particle_brightness_scales_an_hdr_scenes_colour,
+    // particle_colorn_tints_a_colorchange_only_system
     const float brightness = getScene ().rendersHDR () && (m_particle.flags & 8) == 0
 				 ? m_particle.instanceOverride.brightness->value->getFloat ()
 				 : 1.0f;
-    m_spawnColor = (m_tint && !m_hasColor ? colorn : glm::vec3 (1.0f)) * brightness;
+    m_spawnColor = (m_tint && !m_hasColorInitializer ? colorn : glm::vec3 (1.0f)) * brightness;
     if (m_tint) {
 	m_colornHSV = rgbToHsv (colorn);
 	m_referenceHSV = rgbToHsv (reference);

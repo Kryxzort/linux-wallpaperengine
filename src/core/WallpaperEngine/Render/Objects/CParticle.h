@@ -325,10 +325,11 @@ private:
     float m_frameTime { 1.0f / 60.0f };
 
     // colorn (P5): the system's reference colour comes from its first colorrandom (the mid-point of min and
-    // max) or else its first colorchange (startvalue); without either it is white and `m_hasColor` is false
+    // max) or else its first colorchange (startvalue); without either it is white
     const ColorRandomInitializer* m_referenceColorRandom { nullptr };
     const ColorChangeOperator* m_referenceColorChange { nullptr };
-    bool m_hasColor { false };
+    /** a colour initializer colours the particles: they start from white, not from colorn */
+    bool m_hasColorInitializer { false };
     /** colorn differs from the reference: colour initializers are shifted in HSV */
     bool m_tint { false };
     glm::vec3 m_colornHSV { 0.0f };
