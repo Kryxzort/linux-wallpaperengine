@@ -122,10 +122,15 @@ CParticle::CParticle (
     linear = glm::rotate (linear, -angles.z, glm::vec3 (0, 0, 1));
     linear = glm::rotate (linear, angles.y, glm::vec3 (0, 1, 0));
     linear = glm::rotate (linear, -angles.x, glm::vec3 (1, 0, 0));
-    linear = glm::scale (linear, child.scale);
+    // a world-space child (system flags bit 0) keeps out of the scale, positions and sizes alike: its particles live in
+    // the scene (WE 2.8.797 captures of children at scale 4: a local one's offset and size are 4 times those at scale
+    // 1, a world-space one's the same; 2511663284's firefly trail, scale 20, drew 400-1000 px glows)
+    if ((particle.flags & 1) == 0) {
+	linear = glm::scale (linear, child.scale);
+	m_childSizeScale = (std::abs (child.scale.x) + std::abs (child.scale.y)) * 0.5f;
+    }
     m_childLinear = glm::mat3 (linear);
     m_childLinearInverse = glm::inverse (m_childLinear);
-    m_childSizeScale = (std::abs (child.scale.x) + std::abs (child.scale.y)) * 0.5f;
 }
 
 CParticle::~CParticle () {
