@@ -5,7 +5,8 @@ set(TARGET_SOURCE_FILES
     Tests/Library/Playlists.cpp
     Tests/Library/Backgrounds.cpp
     Tests/MouseCoordinates.cpp
-    Tests/PropertyParser.cpp)
+    Tests/PropertyParser.cpp
+    Tests/BinaryParserHardening.cpp)
 set(TARGET_LIBRARIES
     linux-wallpaperengine-common-object
     linux-wallpaperengine-core-object
