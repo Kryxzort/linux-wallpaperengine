@@ -1201,11 +1201,23 @@ void CPass::setupAttributes () {
 }
 
 void CPass::setupTextureUniforms () {
+    // a sampler the program compiled out reads nothing, so a render target its default names that this scene never
+    // makes is no missing asset: the metadata is read whatever the #if, and WE's stock genericparticle, billboard4 and
+    // generic4 declare g_Texture2 / g_Texture8 = _rt_FullDepthBuffer under SOFTBLENDING, off unless a material sets it.
+    // Guard: host_api_test compiled_out_samplers_are_not_missing
+    const auto absentAndUnused = [this] (int index, const std::string& name) {
+	return (name.find ("_rt_") == 0 || name.find ("_alias_") == 0) && !this->samplerIsUsed (index)
+	    && this->m_fboProvider->find (name) == nullptr;
+    };
+
     // first set default textures extracted from the shader
     // vertex shader doesn't seem to have texture info
     // but for now just set first vertex's textures
     // and then try with fragment's and override any existing
     for (const auto& [index, textureName] : this->m_shader->getVertex ().getTextures ()) {
+	if (absentAndUnused (index, textureName)) {
+	    continue;
+	}
 	try {
 	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
 		? this->resolveFBO (textureName)
@@ -1223,6 +1235,9 @@ void CPass::setupTextureUniforms () {
     }
 
     for (const auto& [index, textureName] : this->m_shader->getFragment ().getTextures ()) {
+	if (absentAndUnused (index, textureName)) {
+	    continue;
+	}
 	try {
 	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
 		? this->resolveFBO (textureName)
