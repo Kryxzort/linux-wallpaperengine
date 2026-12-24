@@ -742,6 +742,8 @@ struct ParticleInstanceOverride {
     UserSettingUniquePtr count;
     UserSettingUniquePtr color; // Replaces particle color
     UserSettingUniquePtr colorn; // Tints the system: an HSV shift against its reference colour (CParticle)
+    /** `brightness`: scales the system's colour when the scene renders HDR (WE's instance table +0xe0, CParticle) */
+    UserSettingUniquePtr brightness;
     /** colorn is in the object's instanceoverride (WE tints nothing otherwise) */
     bool colornSet = false;
     /** `controlpoint0`..`controlpoint7`: replace the control points' offsets (WE's instance table +0xf0 + 12i, applied by

@@ -36,6 +36,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     const std::pair<const char*, const UserSettingUniquePtr*> overrides[] = {
 	{ "alpha", &io.alpha }, { "size", &io.size }, { "lifetime", &io.lifetime }, { "rate", &io.rate },
 	{ "speed", &io.speed }, { "count", &io.count }, { "color", &io.color }, { "colorn", &io.colorn },
+	{ "brightness", &io.brightness },
     };
     for (const auto& [name, setting] : overrides) {
 	if (*setting != nullptr) {
@@ -654,8 +655,16 @@ void CParticle::patchColor () {
     const glm::vec3 diff = glm::abs (colorn - reference);
     m_tint = m_particle.instanceOverride.colornSet && (m_particle.flags & 8) == 0 && colorn.r >= 0.0f
 	  && (diff.r >= 0.0035294118f || diff.g >= 0.0035294118f || diff.b >= 0.0035294118f);
-    // a system without a colour source is tinted by its spawn colour (template flag 0x200000)
-    m_spawnColor = m_tint && !m_hasColor ? colorn : glm::vec3 (1.0f);
+    // a system without a colour source is tinted by its spawn colour (template flag 0x200000). The spawn colour is
+    // WE's system colour (system +0x3e8…+0x3f0), which every particle starts from and the colour initializers
+    // multiply: the override's `brightness` when the renderer runs HDR (flag 0x2000) and the colour overrides aren't
+    // disabled (flags 8), else 1, times colorn where it tints such a system (GH 0x1401de1f0 head, 2.8.797). So an HDR
+    // scene's bright dust goes past 1 and reaches its bloom (3509243656's stars, brightness 2 and 4).
+    // Guard: host_api_test particle_brightness_scales_an_hdr_scenes_colour
+    const float brightness = getScene ().rendersHDR () && (m_particle.flags & 8) == 0
+				 ? m_particle.instanceOverride.brightness->value->getFloat ()
+				 : 1.0f;
+    m_spawnColor = (m_tint && !m_hasColor ? colorn : glm::vec3 (1.0f)) * brightness;
     if (m_tint) {
 	m_colornHSV = rgbToHsv (colorn);
 	m_referenceHSV = rgbToHsv (reference);
