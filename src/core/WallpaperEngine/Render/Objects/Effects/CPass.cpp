@@ -55,12 +55,12 @@ CPass::CPass (
     CRenderable& renderable, std::shared_ptr<const FBOProvider> fboProvider, const MaterialPass& pass,
     std::optional<std::reference_wrapper<const ImageEffectPassOverride>> override,
     std::optional<std::reference_wrapper<const TextureMap>> binds,
-    std::optional<std::reference_wrapper<std::string>> target
+    std::optional<std::reference_wrapper<std::string>> target, bool effectPass
 ) :
     Helpers::ContextAware (renderable), m_renderable (renderable), m_fboProvider (std::move (fboProvider)),
     m_pass (pass), m_binds (binds.has_value () ? binds.value ().get () : DEFAULT_BINDS),
     m_override (override.has_value () ? override.value ().get () : DEFAULT_OVERRIDE), m_target (target),
-    m_blendingmode (pass.blending), m_vao (GL_NONE) {
+    m_effectPass (effectPass), m_blendingmode (pass.blending), m_vao (GL_NONE) {
     this->setupShaders ();
     glGenVertexArrays (1, &m_vao);
 
@@ -1367,11 +1367,11 @@ void CPass::setupUniforms () {
     // the object's brightness, alpha and colour, bound to the live values: WE uploads them on every draw, so
     // keyframe animations, user properties and scripts reach the shader (taking the references' addresses —
     // passing the `const T&` itself picked the by-value overloads, which froze them at setup)
-    this->addUniform ("g_Brightness", &renderable.getBrightness ());
-    this->addUniform ("g_UserAlpha", &renderable.getUserAlpha ());
-    this->addUniform ("g_Alpha", &renderable.getAlpha ());
-    this->addUniform ("g_Color", &renderable.getColor ());
-    this->addUniform ("g_Color4", &renderable.getColor4 ());
+    this->addObjectUniform ("g_Brightness", &renderable.getBrightness ());
+    this->addObjectUniform ("g_UserAlpha", &renderable.getUserAlpha ());
+    this->addObjectUniform ("g_Alpha", &renderable.getAlpha ());
+    this->addObjectUniform ("g_Color", &renderable.getColor ());
+    this->addObjectUniform ("g_Color4", &renderable.getColor4 ());
     if (!this->m_uniforms.contains ("g_CompositeColor")) {
 	this->addUniform ("g_CompositeColor", &renderable.getCompositeColor ());
     }
@@ -1518,6 +1518,25 @@ GLenum glTypeOf (const ShaderVariable* variable) {
     return 0;
 }
 } // namespace
+
+template <typename T> void CPass::addObjectUniform (const std::string& name, const T* value) {
+    // an effect's pass keeps a material constant its shader declares on an object uniform: WE's stock opacity effect
+    // is `uniform float g_UserAlpha; // {"material":"alpha"}`, its slider multiplying the texel's alpha, where the
+    // base image shaders declare the same uniform as the layer's "Alpha" (genericimage2). Bound to the layer's alpha
+    // here, the effect did nothing (2325974975's "Hide" shows a `hide` opacity effect at 0.01 on its Time / Date
+    // buttons and its arrow, and they stayed in view) and took the layer's alpha a second time (alpha² under an
+    // opacity of 1). Inferred: the effect's slider would do nothing otherwise
+    if (this->m_effectPass) {
+	for (const auto* unit : { &this->m_shader->getVertex (), &this->m_shader->getFragment () }) {
+	    for (const auto* parameter : unit->getParameters ()) {
+		if (parameter->getName () == name && !parameter->getIdentifierName ().empty ()) {
+		    return;
+		}
+	    }
+	}
+    }
+    this->addUniform (name, value);
+}
 
 void CPass::setupShaderVariables () {
     // the types the linked program gives its uniforms. A shader's parameters are read from its source with every #if

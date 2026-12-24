@@ -1214,7 +1214,7 @@ void CImage::setup () {
 			    : std::optional<std::reference_wrapper<std::string>> (std::nullopt);
 
 			this->m_passes.push_back (
-			    new CPass (*this, fboProvider, *pass, override, (*curEffect)->binds, target)
+			    new CPass (*this, fboProvider, *pass, override, (*curEffect)->binds, target, true)
 			);
 			if (simulation.contains (curEffect->get ())) {
 			    simulationPasses.push_back (this->m_passes.back ());

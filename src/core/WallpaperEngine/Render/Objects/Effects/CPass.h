@@ -31,7 +31,7 @@ public:
 	CRenderable& renderable, std::shared_ptr<const FBOProvider> fboProvider, const MaterialPass& pass,
 	std::optional<std::reference_wrapper<const ImageEffectPassOverride>> override,
 	std::optional<std::reference_wrapper<const TextureMap>> binds,
-	std::optional<std::reference_wrapper<std::string>> target
+	std::optional<std::reference_wrapper<std::string>> target, bool effectPass = false
     );
     ~CPass ();
 
@@ -172,6 +172,9 @@ private:
     void rebuildProgram ();
     void setupShaderVariables ();
     void setupUniforms ();
+    /** The object uniform `name` (g_UserAlpha, …) bound to the layer's live value, unless this is an effect's pass
+     *  whose shader declares it as a material constant of its own */
+    template <typename T> void addObjectUniform (const std::string& name, const T* value);
     void setupTextureUniforms ();
     void setupAttributes ();
     void addAttribute (const std::string& name, GLint type, GLint elements, const GLuint* value);
@@ -235,6 +238,8 @@ private:
     const TextureMap& m_binds;
     const ImageEffectPassOverride& m_override;
     std::optional<std::reference_wrapper<std::string>> m_target;
+    /** A pass of one of the layer's effects (not its own material, a model's or a particle's) */
+    bool m_effectPass = false;
     std::map<int, std::shared_ptr<const CFBO>> m_fbos = {};
     std::map<std::string, int> m_combos = {};
     std::vector<AttribEntry*> m_attribs = {};
