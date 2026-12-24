@@ -76,6 +76,12 @@ public:
     [[nodiscard]] float getFov () const;
     [[nodiscard]] float getNearZ () const;
     [[nodiscard]] float getFarZ () const;
+    /**
+     * common_depth.h's g_DepthLinearizeParams: (x, y, z, w) such that (d · z + w) / (d · x + y) is the view distance of
+     * a depth-buffer value d of this camera's projection. The volumetrics' depth-aware combine and blur and soft
+     * blending weigh samples by it; unset, the division is 0 / 0 and they draw nothing
+     */
+    [[nodiscard]] const glm::vec4* getDepthLinearizeParams () const;
 
 private:
     float m_width;
@@ -88,6 +94,7 @@ private:
     glm::vec3 m_worldEye = glm::vec3 (0.0f);
     glm::vec3 m_worldForward = glm::vec3 (0.0f, 0.0f, -1.0f);
     float m_perspectiveFov = -1.0f;
+    glm::vec4 m_depthLinearize = glm::vec4 (0.0f, 1.0f, 1.0f, 0.0f);
     glm::mat4 m_projection = {};
     glm::mat4 m_lookat = {};
     glm::mat4 m_view = {};

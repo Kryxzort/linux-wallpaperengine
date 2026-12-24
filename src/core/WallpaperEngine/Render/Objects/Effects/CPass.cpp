@@ -1395,6 +1395,10 @@ void CPass::setupUniforms () {
     this->addUniform ("g_TexelSizeHalf", scene.getTexelSizeHalf ());
     // the screen itself, (w, h, w / h): WE's case 8 reads the field the two above divide by
     this->addUniform ("g_Screen", scene.getScreen ());
+    // common_depth.h's linearisation of the scene camera's depth buffer (Camera::getDepthLinearizeParams); a scene
+    // has the one camera, so its perspective variant is the same. Guard: host_api_test volumetric_lights_glow
+    this->addUniform ("g_DepthLinearizeParams", scene.getCamera ().getDepthLinearizeParams ());
+    this->addUniform ("g_DepthLinearizeParamsPerspective", scene.getCamera ().getDepthLinearizeParams ());
     // left and right are their own channels (WE uniforms 0x69-0x6e read the left then the right half of the
     // 16/32/64-band buffers, GH 0x14010a0e0)
     using Audio::PlaybackRecorder;

@@ -109,6 +109,8 @@ void Camera::setPerspectiveFov (float fov) {
     this->m_worldProjection = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f))
 	* glm::perspective (glm::radians (fov), this->m_width / this->m_height, nearz, farz);
     this->m_projection = this->m_worldProjection;
+    // GL's window depth of that projection is d = f / (f − n) − f n / ((f − n) z), so z = f n / (f − d (f − n))
+    this->m_depthLinearize = glm::vec4 (nearz - farz, farz, 0.0f, nearz * farz);
 }
 
 void Camera::setPerspectiveView (const glm::vec3& eye, const glm::vec3& center, const glm::vec3& up) {
@@ -131,6 +133,8 @@ float Camera::getNearZ () const { return this->m_camera.projection.nearz->value-
 
 float Camera::getFarZ () const { return this->m_camera.projection.farz->value->getFloat (); }
 
+const glm::vec4* Camera::getDepthLinearizeParams () const { return &this->m_depthLinearize; }
+
 void Camera::setOrthogonalProjection (const float width, const float height) {
     this->m_width = width;
     this->m_height = height;
@@ -144,4 +148,6 @@ void Camera::setOrthogonalProjection (const float width, const float height) {
     this->m_projection = glm::translate (this->m_projection, this->getEye ());
     this->m_screenProjection = this->m_projection;
     this->m_isOrthogonal = true;
+    // linear depth: z = n + d (f − n)
+    this->m_depthLinearize = glm::vec4 (0.0f, 1.0f, farz - nearz, nearz);
 }
