@@ -1,4 +1,5 @@
 #include "ShaderCache.h"
+#include "WallpaperEngine/Timing.h"
 
 #include <atomic>
 #include <cstdint>
@@ -141,6 +142,7 @@ const std::string& buildId () noexcept {
 }
 
 std::optional<Texts> load (const std::filesystem::path& dir, const std::string& kind, const Texts& keys) noexcept try {
+    const Timing::Scope timing (Timing::Phase::Io);
     const auto& id = buildId ();
     if (id.empty ()) {
 	return std::nullopt;
@@ -207,6 +209,7 @@ std::optional<Texts> load (const std::filesystem::path& dir, const std::string& 
 }
 
 void store (const std::filesystem::path& dir, const std::string& kind, const Texts& keys, const Texts& values) noexcept try {
+    const Timing::Scope timing (Timing::Phase::Io);
     const auto& id = buildId ();
     if (id.empty () || values.empty () || keys.size () + values.size () > MAX_TEXTS) {
 	return;

@@ -3,6 +3,7 @@
 
 #include "Container.h"
 #include "WallpaperEngine/Health.h"
+#include "WallpaperEngine/Timing.h"
 
 #include "../../../common/WallpaperEngine/Logging/Log.h"
 #include "Adapters/Directory.h"
@@ -51,6 +52,7 @@ Container::Container () {
 }
 
 ReadStreamSharedPtr Container::read (const std::filesystem::path& path) const {
+    const Timing::Scope timing (Timing::Phase::Io);
     const auto [adapter, found] = this->resolve (path);
 
     ReadStreamSharedPtr result = adapter.open (found);
@@ -63,6 +65,7 @@ ReadStreamSharedPtr Container::read (const std::filesystem::path& path) const {
 }
 
 std::string Container::readString (const std::filesystem::path& path) const {
+    const Timing::Scope timing (Timing::Phase::Io);
     const auto stream = this->read (path);
     std::stringstream buffer;
     buffer << stream->rdbuf ();

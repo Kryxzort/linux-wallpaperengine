@@ -1,5 +1,6 @@
 #include "CPass.h"
 #include "WallpaperEngine/Health.h"
+#include "WallpaperEngine/Timing.h"
 
 #include "WallpaperEngine/Context.h"
 
@@ -1004,7 +1005,10 @@ void CPass::setupShaders () {
     }
 
     const auto formats = std::make_shared<std::map<int, CompiledFormat>> ();
-    this->m_shader = this->buildShader (formats);
+    {
+	const Timing::Scope timing (Timing::Phase::ShaderText);
+	this->m_shader = this->buildShader (formats);
+    }
     this->m_programID = this->linkProgram (*this->m_shader);
     this->m_compiledFormats = std::move (*formats);
 
@@ -1052,10 +1056,21 @@ GLuint CPass::linkProgram (Render::Shaders::Shader& shader, GLuint attribsOf) co
 	= this->m_override.shaderOverride.has_value () ? this->m_override.shaderOverride.value () : this->m_pass.shader;
     // WPENGINE_HEALTH: a compile error names the shader
     const WallpaperEngine::Health::Scope healthShader ("shader", shaderName);
+    const std::string* vertexText = nullptr;
+    const std::string* fragmentText = nullptr;
+    {
+	const Timing::Scope timing (Timing::Phase::ShaderText);
+	vertexText = &shader.vertex ();
+	fragmentText = &shader.fragment ();
+    }
+    std::optional<Timing::Scope> glsl (std::in_place, Timing::Phase::Glsl);
     const auto [vertex, fragment] = Shaders::GLSLContext::get ().toGlsl (
-	shader.vertex (), shader.fragment (), this->getContext ().getContext ().config.shaderCacheDir
+	*vertexText, *fragmentText, this->getContext ().getContext ().config.shaderCacheDir
     );
+    glsl.reset ();
 
+    // the driver's part, to the link status (its read waits for the link)
+    const Timing::ProgramScope timing (vertex, fragment);
     // compile the shaders
     const GLuint vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
     GLuint fragmentShaderID = 0;

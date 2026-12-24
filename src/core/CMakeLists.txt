@@ -111,6 +111,7 @@ set(TARGET_SOURCE_FILES
 
     WallpaperEngine/Configuration.cpp
     WallpaperEngine/Health.cpp
+    WallpaperEngine/Timing.cpp
     WallpaperEngine/Context.cpp
     WallpaperEngine/Project.cpp)
 set(TARGET_LIBRARIES

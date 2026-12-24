@@ -9,6 +9,7 @@
 #include "WallpaperEngine/Context.h"
 #include "WallpaperEngine/Data/Parsers/TextureParser.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Timing.h"
 
 #include <stb_image.h>
 
@@ -330,6 +331,7 @@ RenderContext::RenderContext (Context& context, Assets::AssetLocator& locator) :
 const Context& RenderContext::getContext () const { return this->m_context; }
 
 std::shared_ptr<const TextureProvider> RenderContext::resolveTexture (const std::string& name) {
+    const Timing::Scope timing (Timing::Phase::Texture);
     try {
 	return this->m_textureCache.resolve (name);
     } catch (const Assets::AssetLoadException& e) {

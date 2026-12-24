@@ -1,6 +1,7 @@
 #include "Project.h"
 #include "Context.h"
 #include "Health.h"
+#include "Timing.h"
 #include "Data/Dumpers/StringPrinter.h"
 #include "Data/Model/Property.h"
 #include "Data/Parsers/ProjectParser.h"
@@ -12,6 +13,7 @@
 #include "Scripting/ScriptEngine.h"
 
 #include <cmath>
+#include <optional>
 
 using namespace WallpaperEngine;
 
@@ -201,8 +203,10 @@ AssetLocatorUniquePtr wp_setup_asset_locator (
 WallpaperEngine::Project::Project (
     Context* context, wp_mouse_input* mouse_input, const std::filesystem::path& project
 ) : context (*context), framebuffer (GL_NONE) {
-    // WPENGINE_HEALTH is read per project: a host (or a test) can turn it on for one load
+    // WPENGINE_HEALTH and WPENGINE_TIMING are read per project: a host (or a test) can turn them on for one load
     WallpaperEngine::Health::configure ();
+    WallpaperEngine::Timing::configure ();
+    const WallpaperEngine::Timing::Collect timing ("load", "project_load");
     if (!std::filesystem::exists (project) || !std::filesystem::is_directory (project)) {
 	sLog.exception ("Cannot find project file");
     }
@@ -288,6 +292,11 @@ void WallpaperEngine::Project::hintSize (int width, int height) {
 }
 
 void WallpaperEngine::Project::render () {
+    // the first call builds the renderer: WPENGINE_TIMING times the build with its first draw
+    std::optional<WallpaperEngine::Timing::Collect> timing;
+    if (this->renderContext == nullptr && WallpaperEngine::Timing::enabled ()) {
+	timing.emplace ("first_frame", "build_total");
+    }
     if (active_context != &this->context) {
 	active_context = &this->context;
 
@@ -304,11 +313,15 @@ void WallpaperEngine::Project::render () {
 		*this->ref->wallpaper, *this->renderContext, *this->context.audio, this->mouse_input
 	    );
 	} catch (const std::exception& e) {
+	    const WallpaperEngine::Timing::Scope finish (WallpaperEngine::Timing::Phase::TextureFinish);
 	    this->renderContext->finishTextureUploads ();
 	    WPENGINE_HEALTH ("renderer_failed", { { "message", WallpaperEngine::Health::brief (e.what ()) } });
 	    throw;
 	}
-	this->renderContext->finishTextureUploads ();
+	{
+	    const WallpaperEngine::Timing::Scope finish (WallpaperEngine::Timing::Phase::TextureFinish);
+	    this->renderContext->finishTextureUploads ();
+	}
 	this->wallpaper->setDestinationFramebuffer (this->framebuffer);
 	this->wallpaper->setFrameRate (this->frameRate);
 	// give hint about size to the wallpaper only if web
@@ -352,6 +365,8 @@ void WallpaperEngine::Project::render () {
 	return;
     }
 
+    // only the first frame's: later frames have no record open
+    const WallpaperEngine::Timing::Scope draw (WallpaperEngine::Timing::Phase::FirstDraw, timing.has_value ());
     this->wallpaper->render ();
 }
 
