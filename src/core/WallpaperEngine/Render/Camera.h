@@ -28,7 +28,10 @@ public:
     void setPerspectiveProjection (const float width, const float height);
     /** A 3D scene's view this frame: lookAt (eye, center, up) in WE's world (x right, y up), the shake applied */
     void setPerspectiveView (const glm::vec3& eye, const glm::vec3& center, const glm::vec3& up);
-    /** A 3D scene's view angle this frame (vertical, degrees): general.fov, or the active camera object's */
+    /**
+     * A 3D scene's view angle this frame (vertical, degrees): general.fov, or the active camera object's. The projection
+     * is rebuilt when it, nearz or farz (live: user properties, IScene.nearz / farz) or the size changed
+     */
     void setPerspectiveFov (float fov);
     [[nodiscard]] bool isPerspective () const;
     /**
@@ -93,7 +96,8 @@ private:
     glm::mat4 m_worldProjection = glm::mat4 (1.0f);
     glm::vec3 m_worldEye = glm::vec3 (0.0f);
     glm::vec3 m_worldForward = glm::vec3 (0.0f, 0.0f, -1.0f);
-    float m_perspectiveFov = -1.0f;
+    /** what the perspective projection was built from: fov, nearz, farz, aspect */
+    glm::vec4 m_perspectiveKey = glm::vec4 (-1.0f);
     glm::vec4 m_depthLinearize = glm::vec4 (0.0f, 1.0f, 1.0f, 0.0f);
     glm::mat4 m_projection = {};
     glm::mat4 m_lookat = {};

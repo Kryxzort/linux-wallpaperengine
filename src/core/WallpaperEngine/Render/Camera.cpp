@@ -96,14 +96,16 @@ void Camera::setPerspectiveProjection (const float width, const float height) {
 
 void Camera::setPerspectiveFov (float fov) {
     fov = glm::clamp (fov, 0.1f, 179.9f);
+    const float nearz = std::max (this->getNearZ (), 1e-4f);
+    const float farz = std::max (this->getFarZ (), nearz * 2.0f);
+    // nearz and farz are user properties and IScene.nearz / farz a script writes: they change live like the fov
+    const glm::vec4 key (fov, nearz, farz, this->m_width / this->m_height);
 
-    if (fov == this->m_perspectiveFov) {
+    if (key == this->m_perspectiveKey) {
 	return;
     }
 
-    this->m_perspectiveFov = fov;
-    const float nearz = std::max (this->getNearZ (), 1e-4f);
-    const float farz = std::max (this->getFarZ (), nearz * 2.0f);
+    this->m_perspectiveKey = key;
 
     // the scene FBO is read top-down (row 0 is the top, as a texture's): flip clip y
     this->m_worldProjection = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f))
