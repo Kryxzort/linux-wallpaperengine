@@ -34,6 +34,7 @@
 #include <optional>
 #include <poll.h>
 #include <ranges>
+#include <regex>
 #include <signal.h>
 #include <spawn.h>
 #include <sstream>
@@ -609,6 +610,87 @@ constexpr const char* kLayerEvents[] = {
     "mediaStatusChanged",    "applyGeneralSettings",
 };
 
+// One `import` declaration of a text-layer script: the module and the bindings it makes.
+struct LayerImport {
+    std::string module;
+    std::vector<std::pair<std::string, std::string>> bindings; // (local name, export name; "*" = the namespace)
+};
+
+bool isIdentifierChar (char c) {
+    return std::isalnum (static_cast<unsigned char> (c)) || c == '_' || c == '$';
+}
+
+/**
+ * Text-layer scripts run as plain code inside an IIFE (createLayerScript), where `import` is a SyntaxError, yet WE
+ * runs them as modules and they import its modules as property scripts do (2904908532's track name:
+ * `import * as WEMath from 'WEMath'`). Cuts every import declaration that starts a statement out of `body` and
+ * returns what it bound, for the wrapper to bind from the module's namespace instead. An import it can't read
+ * stays in place (still the SyntaxError it was).
+ */
+std::vector<LayerImport> takeLayerImports (std::string& body) {
+    static const std::regex declaration (
+	"import[ \\t]*(?:([A-Za-z_$][\\w$]*)[ \\t]*,?[ \\t]*)?(?:\\*[ \\t]*as[ \\t]+([A-Za-z_$][\\w$]*)|\\{([^}]*)\\})?"
+	"[ \\t]*(?:from[ \\t]*)?(['\"])([A-Za-z0-9_$-]+)\\4[ \\t]*;?"
+    );
+    static const std::regex specifier ("^\\s*([A-Za-z_$][\\w$]*)(?:\\s+as\\s+([A-Za-z_$][\\w$]*))?\\s*$");
+    std::vector<LayerImport> imports;
+    size_t at = 0;
+
+    while ((at = body.find ("import", at)) != std::string::npos) {
+	// a statement's start: the script's start or a line / statement end before it, blanks between
+	size_t before = at;
+	while (before > 0 && (body[before - 1] == ' ' || body[before - 1] == '\t')) {
+	    before--;
+	}
+	const bool starts = before == 0 || body[before - 1] == '\n' || body[before - 1] == '\r' || body[before - 1] == ';';
+	const bool word = at + 6 < body.size () && !isIdentifierChar (body[at + 6]) && body[at + 6] != '(' && body[at + 6] != '.';
+	std::smatch match;
+
+	if (!starts || !word
+	    || !std::regex_search (body.cbegin () + at, body.cend (), match, declaration, std::regex_constants::match_continuous)) {
+	    at += 6;
+	    continue;
+	}
+
+	LayerImport import { match[5].str (), {} };
+	bool readable = true;
+
+	if (match[1].matched) {
+	    import.bindings.emplace_back (match[1].str (), "default");
+	}
+	if (match[2].matched) {
+	    import.bindings.emplace_back (match[2].str (), "*");
+	}
+	if (match[3].matched) {
+	    std::stringstream list (match[3].str ());
+	    std::string item;
+
+	    while (std::getline (list, item, ',')) {
+		std::smatch name;
+
+		if (item.find_first_not_of (" \t\r\n") == std::string::npos) {
+		    continue;
+		}
+		if (!std::regex_match (item, name, specifier)) {
+		    readable = false;
+		    break;
+		}
+		import.bindings.emplace_back (name[2].matched ? name[2].str () : name[1].str (), name[1].str ());
+	    }
+	}
+
+	if (!readable) {
+	    at += 6;
+	    continue;
+	}
+
+	body.erase (at, match.length (0));
+	imports.push_back (std::move (import));
+    }
+
+    return imports;
+}
+
 // __layerProp (id, name): a text-layer script property's live value (bound to a user property: follows it)
 JSValue scriptengine_layer_prop (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     auto* engine = static_cast<ScriptEngine*> (JS_GetContextOpaque (ctx));
@@ -661,6 +743,68 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
     }
     while ((pos = body.find ("export ")) != std::string::npos) {
 	body.erase (pos, 7);
+    }
+
+    // its imports bind from the modules' namespaces (globalThis.__layerModules), loaded once per context through
+    // the same module loader as the property scripts'
+    const std::vector<LayerImport> imports = takeLayerImports (body);
+    std::ostringstream importBindings;
+
+    for (const auto& import : imports) {
+	JSValue loaded = JS_GetPropertyStr (ctx, this->m_globalThis, "__layerModules");
+
+	if (!JS_IsObject (loaded)) {
+	    JS_FreeValue (ctx, loaded);
+	    loaded = JS_NewObject (ctx);
+	    JS_SetPropertyStr (ctx, this->m_globalThis, "__layerModules", JS_DupValue (ctx, loaded));
+	}
+
+	JSValue present = JS_GetPropertyStr (ctx, loaded, import.module.c_str ());
+	const bool known = JS_IsObject (present);
+	JS_FreeValue (ctx, present);
+
+	if (!known) {
+	    const std::string source = "import * as ns from '" + import.module + "';\nglobalThis.__layerModules['"
+				       + import.module + "'] = ns;\n";
+	    const std::string name = "<layer-import:" + import.module + ">";
+	    JSValue function = JS_Eval (
+		ctx, source.c_str (), source.size (), name.c_str (), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
+	    );
+	    JSValue promise = JS_IsException (function) ? JS_EXCEPTION : JS_EvalFunction (ctx, function);
+
+	    if (!JS_IsException (promise)) {
+		this->runPendingJobs ();
+
+		if (JS_PromiseState (ctx, promise) == JS_PROMISE_REJECTED) {
+		    JS_Throw (ctx, JS_PromiseResult (ctx, promise));
+		    JS_FreeValue (ctx, promise);
+		    promise = JS_EXCEPTION;
+		}
+	    }
+
+	    if (JS_IsException (promise)) {
+		JS_FreeValue (ctx, loaded);
+		logJSException (ctx, "createLayerScript");
+		this->m_layerObjects.erase (id);
+		this->m_layerProps.erase (id);
+		JS_SetPropertyStr (ctx, this->m_globalThis, "__layerSeedLayer", JS_UNDEFINED);
+		return kInvalidLayerHandle;
+	    }
+
+	    JS_FreeValue (ctx, promise);
+	}
+
+	JS_FreeValue (ctx, loaded);
+
+	for (const auto& [local, exported] : import.bindings) {
+	    importBindings << "  var " << local << " = globalThis.__layerModules['" << import.module << "']";
+
+	    if (exported != "*") {
+		importBindings << "['" << exported << "']";
+	    }
+
+	    importBindings << ";\n";
+	}
     }
 
     // The IIFE gives every layer its own closure for top-level vars and functions, so two layers that both define
@@ -726,6 +870,7 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
 	<< "    };\n"
 	<< "    return builder;\n"
 	<< "  }\n"
+	<< importBindings.str ()
 	<< body
 	<< "\n"
 	// `update` either assigns thisLayer.text or returns the text (both WE conventions); init (value) the same
