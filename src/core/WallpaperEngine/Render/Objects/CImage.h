@@ -208,6 +208,8 @@ private:
 	bool& inTargetEffectSequence
     );
 
+    /** a text layer with effects: its picture starts as the background under it (updateActivePasses) */
+    bool m_textOverBackground = false;
     GLuint m_sceneSpacePosition;
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;

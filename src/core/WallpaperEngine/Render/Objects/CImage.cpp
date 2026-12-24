@@ -1438,7 +1438,6 @@ void CImage::updateActivePasses () {
 	// every pass back to the blending it was built with, and to its material's depth test and write
 	this->m_passes[i]->setBlendingMode (this->m_passBlending[i]);
 	this->m_passes[i]->setDepthModes (std::nullopt, std::nullopt);
-	this->m_passes[i]->setTranslucentOverEmpty (false);
 
 	if (visible) {
 	    this->m_activePasses.push_back (this->m_passes[i]);
@@ -1509,14 +1508,20 @@ void CImage::updateActivePasses () {
 	}
     }
 
-    // a text layer with effects: WE's font pass draws the glyphs (colour, coverage × alpha) into the layer's cleared
-    // picture translucently, so the picture is colour × coverage·alpha with alpha (coverage·alpha)², and the effects'
-    // output is drawn with that alpha. Measured in WE (3042492564's clock, alpha 0.75, a pulse that keeps 0.84 of the
-    // colour without audio; private copies with the clock's text fixed): its brightest pixels sit at 0.36 of the way
-    // from the sea to the text's colour, α³ · 0.84 = 0.35; ours drew α · 0.84 = 0.63. At alpha 1, or without effects
-    // (the glyphs straight into the scene), WE and ours matched already. The base pass stands in for the font pass
+    // a text layer with effects: WE's font pass draws the glyphs (colour, coverage × alpha) translucently into the
+    // layer's picture, which starts as the background under the layer at alpha 0 (`copybackground`, true by default;
+    // else transparent black). The picture is then colour · a + background · (1 - a) with alpha a², a = coverage ·
+    // alpha, and the effects' output is drawn with that alpha, so the layer's alpha reaches the screen cubed: in WE
+    // 3042492564's clock (alpha 0.75, a pulse that keeps 0.84 of the colour without audio) has its brightest pixels
+    // at 0.36 of the way from the sea to the text's colour, α³ · 0.84 = 0.35. Where an effect raises the alpha
+    // outside the glyphs (the clock's `shine` rays) it shows the background, not black: WE lifts the sea 1-4 px
+    // around the glyphs (mean +5 +6 +9), a transparent black picture darkened it (+4 +2 -8). The base pass stands in
+    // for the font pass; CImage::render fills the picture first.
+    // Guard: host_api_test text_alpha_through_effects_is_wes, text_effects_start_from_the_background
+    this->m_textOverBackground = false;
     if (this->m_image.is<Text> () && this->m_activePasses.size () > 1 && this->m_image.shape.empty ()) {
-	this->m_activePasses.front ()->setTranslucentOverEmpty (true);
+	this->m_textOverBackground = true;
+	this->m_activePasses.front ()->setBlendingMode (BlendingMode_Translucent);
     }
 
     // a shape's last pass draws additively (GH 0x1402176a0 calls the shape's vtable +0x108, GH 0x1402866d0, which sets
@@ -1846,6 +1851,24 @@ void CImage::render () {
 
     // a simulation steps at WE's frame rate: between its steps its passes keep last step's state
     this->advanceSimulationClock ();
+
+    // a text layer's picture starts as the background under it (updateActivePasses)
+    if (this->m_textOverBackground) {
+	const auto& picture = this->m_activePasses.front ()->getDestination ();
+	if (this->m_image.copyBackground->value->getBool ()) {
+	    this->getScene ().fillWithBackground (
+		*picture, this->getCopySpacePosition (), this->m_modelViewProjectionCopy, this->getSceneSpacePosition (),
+		this->m_modelViewProjectionScreen, *this->getScene ().getTargetFor (this->m_image)
+	    );
+	} else {
+	    GLfloat previousClearColor[4] = {};
+	    glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
+	    glBindFramebuffer (GL_FRAMEBUFFER, picture->getFramebuffer ());
+	    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+	    glClear (GL_COLOR_BUFFER_BIT);
+	    glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+	}
+    }
 
     auto cur = this->m_activePasses.begin ();
 

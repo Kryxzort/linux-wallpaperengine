@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "WallpaperEngine/Context.h"
 #include "WallpaperEngine/Health.h"
@@ -528,6 +529,11 @@ CScene::~CScene () {
 
     this->m_objectsByRenderOrder.clear ();
     this->m_objects.clear ();
+
+    if (this->m_backgroundProgram != 0) {
+	glDeleteProgram (this->m_backgroundProgram);
+	glDeleteVertexArrays (1, &this->m_backgroundVao);
+    }
 }
 
 Render::CObject* CScene::createObject (const Object& object) {
@@ -1725,6 +1731,62 @@ void CScene::renderFade () {
 		 alpha);
     glDrawArrays (GL_TRIANGLES, 0, 3);
     glColorMask (true, true, true, true);
+}
+
+void CScene::fillWithBackground (
+    const CFBO& picture, GLuint copyPosition, const glm::mat4& copyProjection, GLuint scenePosition,
+    const glm::mat4& screenProjection, const CFBO& background
+) {
+    if (this->m_backgroundProgram == 0) {
+	const char* vs = "#version 330\nlayout (location = 0) in vec3 a_Copy;\nlayout (location = 1) in vec3 a_Scene;\n"
+			 "uniform mat4 u_Copy;\nuniform mat4 u_Screen;\nout vec4 v_Screen;\n"
+			 "void main () { gl_Position = u_Copy * vec4 (a_Copy, 1.0); v_Screen = u_Screen * vec4 (a_Scene, 1.0); }\n";
+	// the divide per pixel: a perspective layer's corners carry their own w
+	const char* fs = "#version 330\nuniform sampler2D u_Background;\nin vec4 v_Screen;\nout vec4 o_Color;\n"
+			 "void main () { o_Color = vec4 (texture (u_Background, v_Screen.xy / v_Screen.w * 0.5 + 0.5).rgb, 0.0); }\n";
+	const GLuint v = glCreateShader (GL_VERTEX_SHADER), f = glCreateShader (GL_FRAGMENT_SHADER);
+	glShaderSource (v, 1, &vs, nullptr);
+	glCompileShader (v);
+	glShaderSource (f, 1, &fs, nullptr);
+	glCompileShader (f);
+	this->m_backgroundProgram = glCreateProgram ();
+	glAttachShader (this->m_backgroundProgram, v);
+	glAttachShader (this->m_backgroundProgram, f);
+	glLinkProgram (this->m_backgroundProgram);
+	glDeleteShader (v);
+	glDeleteShader (f);
+	glGenVertexArrays (1, &this->m_backgroundVao);
+    }
+    glBindFramebuffer (GL_FRAMEBUFFER, picture.getFramebuffer ());
+    glViewport (0, 0, static_cast<GLsizei> (picture.getRealWidth ()), static_cast<GLsizei> (picture.getRealHeight ()));
+    glDisable (GL_BLEND);
+    glDisable (GL_DEPTH_TEST);
+    glDisable (GL_CULL_FACE);
+    glColorMask (true, true, true, true);
+    // the quad may cover less than the picture (padding): the rest is transparent black
+    GLfloat previousClearColor[4] = {};
+    glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
+    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+    glClear (GL_COLOR_BUFFER_BIT);
+    glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+    glUseProgram (this->m_backgroundProgram);
+    glUniformMatrix4fv (glGetUniformLocation (this->m_backgroundProgram, "u_Copy"), 1, GL_FALSE, glm::value_ptr (copyProjection));
+    glUniformMatrix4fv (
+	glGetUniformLocation (this->m_backgroundProgram, "u_Screen"), 1, GL_FALSE, glm::value_ptr (screenProjection)
+    );
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_2D, background.getTextureID (0));
+    glUniform1i (glGetUniformLocation (this->m_backgroundProgram, "u_Background"), 0);
+    glBindVertexArray (this->m_backgroundVao);
+    glEnableVertexAttribArray (0);
+    glBindBuffer (GL_ARRAY_BUFFER, copyPosition);
+    glVertexAttribPointer (0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glEnableVertexAttribArray (1);
+    glBindBuffer (GL_ARRAY_BUFFER, scenePosition);
+    glVertexAttribPointer (1, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays (GL_TRIANGLES, 0, 6);
+    glDisableVertexAttribArray (0);
+    glDisableVertexAttribArray (1);
 }
 
 void CScene::updateCameraPaths (float dt) {

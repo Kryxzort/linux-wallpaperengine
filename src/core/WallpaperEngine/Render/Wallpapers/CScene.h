@@ -124,6 +124,15 @@ public:
      * from the background (opaque). A compose layer that starts transparent takes its subtree's alpha as coverage
      */
     [[nodiscard]] bool targetKeepsAlpha (const Object& object) const;
+    /**
+     * Fills `picture` with what `background` shows under a layer, at alpha 0: the quad `copyPosition` (in the
+     * picture's space, `copyProjection`) samples `background` where the quad `scenePosition` (the same corners in
+     * scene space, `screenProjection`) lands on it. A text layer's picture starts this way (CImage::render)
+     */
+    void fillWithBackground (
+	const CFBO& picture, GLuint copyPosition, const glm::mat4& copyProjection, GLuint scenePosition,
+	const glm::mat4& screenProjection, const CFBO& background
+    );
     /** A compose layer's group target (scene-sized, made on first use): its background (or transparent) + subtree */
     [[nodiscard]] std::shared_ptr<const CFBO> getComposeTarget (int id);
     /** Draws the objects a compose layer owns, in draw order, into `target` */
@@ -378,6 +387,9 @@ private:
     size_t m_pathKey = 0;
     float m_pathTime = 0.0f;
     GLuint m_fadeProgram = 0;
+    /** fillWithBackground's program and vertex array (made on first use) */
+    GLuint m_backgroundProgram = 0;
+    GLuint m_backgroundVao = 0;
     glm::vec2 m_parallaxPositionNormalized = { 0.5f, 0.5f };
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;

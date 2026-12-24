@@ -171,8 +171,9 @@ struct ImageData {
     /** The brightness of the image */
     UserSettingUniquePtr brightness;
     /**
-     * A passthrough (compose) layer starts from the background behind it (true, WE's default) or from transparent
-     * (image flag 0x40 at +0x304, default set by the constructor GH 0x140212c50; read in GH 0x1402321d0)
+     * A passthrough (compose) layer, and a text layer's picture under its effects (CImage::updateActivePasses), start
+     * from the background behind it (true, WE's default) or from transparent (image flag 0x40 at +0x304, default set
+     * by the constructor GH 0x140212c50; read in GH 0x1402321d0)
      */
     UserSettingUniquePtr copyBackground;
     /** The layer's composite FBOs clamp (true, WE's default) or wrap (image flag 0x8000; GH 0x140214b50) */
