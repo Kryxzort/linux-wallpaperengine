@@ -436,6 +436,10 @@ void CModelMesh::setupShadowCaster (const Material& caster) {
     const GLint texcoord = glGetAttribLocation (program, "a_TexCoord");
     const GLint normal = glGetAttribLocation (program, "a_Normal");
     const GLint viewports = glGetUniformLocation (program, "g_ViewportViewProjectionMatrices");
+    // the GLSL casters discard a fragment outside g_ViewportShadowRect[gl_InstanceID] (x0, y0, x1, y1 in the atlas's
+    // pixels, gl_FragCoord's space): unfed it is all zeros and every fragment is discarded, so no model casts a shadow.
+    // Guard: host_api_test shadow_occludes_a_lit_point
+    const GLint shadowRects = glGetUniformLocation (program, "g_ViewportShadowRect");
 
     cpass->setGeometryCallback (
 	[this, program, position, texcoord, normal] () {
@@ -457,7 +461,7 @@ void CModelMesh::setupShadowCaster (const Material& caster) {
 		);
 	    }
 	},
-	[this, program, viewports] () {
+	[this, program, viewports, shadowRects] () {
 	    this->uploadAnimationUniforms (program, 1);
 	    // one draw per viewport: its rect bound and its matrix as g_ViewportViewProjectionMatrices[0] (the caster
 	    // reads [gl_InstanceID], 0 for a single instance); WE draws up to six instances, one per viewport
@@ -475,6 +479,10 @@ void CModelMesh::setupShadowCaster (const Material& caster) {
 		}
 		if (viewports >= 0) {
 		    glUniformMatrix4fv (viewports, 1, GL_FALSE, glm::value_ptr (view.clip));
+		}
+		if (shadowRects >= 0) {
+		    const glm::vec4 bounds (view.rect.x, view.rect.y, view.rect.x + view.rect.z, view.rect.y + view.rect.w);
+		    glUniform4fv (shadowRects, 1, glm::value_ptr (bounds));
 		}
 		glDrawElements (GL_TRIANGLES, this->m_indexCount, GL_UNSIGNED_INT, nullptr);
 	    }

@@ -339,6 +339,14 @@ std::string ShaderUnit::generateLightingV1 () const {
 	"uniform vec4 g_LCluster_ProjectionTransform[16];\n"
 	"uniform vec4 g_LCluster_PointProjection[16];\n"
 	"#endif\n"
+	// common_pbr_2.h declares the shadow lookups only under LIGHTING && LIGHTS_SHADOW_MAPPING_QUALITY, while generic4
+	// names its atlas sampler under LIGHTS_SHADOW_MAPPING alone: an unlit model in a scene with a shadow casting
+	// light (an occluder that only casts) would call a function its unit lacks and drop its mesh. Its unit never
+	// calls PerformLighting_V1, so the shadow code goes with the header's own condition.
+	// Guard: host_api_test shadow_occludes_a_lit_point
+	"#if defined(SHADOW_ATLAS_SAMPLER) && LIGHTING && LIGHTS_SHADOW_MAPPING_QUALITY\n"
+	"#define LCLUSTER_SHADOWS 1\n"
+	"#endif\n"
 	"#if defined(LIGHTS_DIRECTIONAL) && LIGHTS_DIRECTIONAL > 0\n"
 	"uniform vec4 g_LDirectional_Color[LIGHTS_DIRECTIONAL];\n"
 	"uniform vec4 g_LDirectional_Direction[LIGHTS_DIRECTIONAL];\n"
@@ -377,7 +385,7 @@ std::string ShaderUnit::generateLightingV1 () const {
 	"\t\t\t\t\tclusterColor *= texSample2DLod(COOKIE_SAMPLER, projectedCoords.xy, 0.0).rgb * (cookieInside.x * cookieInside.y);\n"
 	"\t\t\t\t}\n"
 	"#endif\n"
-	"#ifdef SHADOW_ATLAS_SAMPLER\n"
+	"#ifdef LCLUSTER_SHADOWS\n"
 	"\t\t\t\tif ((lightFlags & 1u) != 0u)\n"
 	"\t\t\t\t{\n";
     out += v485
@@ -387,7 +395,7 @@ std::string ShaderUnit::generateLightingV1 () const {
 	"\t\t\t\t}\n"
 	"#endif\n"
 	"\t\t\t}\n"
-	"#ifdef SHADOW_ATLAS_SAMPLER\n"
+	"#ifdef LCLUSTER_SHADOWS\n"
 	"\t\t\telse\n"
 	"\t\t\t{\n";
     out += v485
