@@ -1332,6 +1332,7 @@ void CImage::setup () {
     const bool dependencyPass
 	= (!this->m_image.model->passthrough || this->m_dependencyCompose) && this->getScene ().isDependency (this->getId ());
     if (!debug.baseOnly && !isShape && (blendPass || fogPass || dependencyPass)) {
+	this->m_drawsHidden = dependencyPass;
 	this->m_materials.colorBlending.material = MaterialParser::load (
 	    this->getScene ().getScene ().project,
 	    fogPass ? "materials/util/effectpassthrough_4.json" : "materials/util/effectpassthrough.json"
@@ -1786,8 +1787,13 @@ void CImage::render () {
 	return;
     }
 
-    // a hidden ancestor hides it too (WE's "effectively visible", GH 0x1401b50e0)
-    if (!this->getScene ().isEffectivelyVisible (this->getImage ())) {
+    // a hidden ancestor hides it too (WE's "effectively visible", GH 0x1401b50e0). A hidden layer named in
+    // `dependencies` still draws its composite for the layer that reads it, all but its last draw into the scene (WE
+    // 2.8.797: flag 0x1000 passes the draw's visibility test, GH 0x140234db0, and the last draw asks for the layer's own
+    // visibility, GH 0x140233a10): 3042865984's rain takes its flow mask from a hidden solid layer.
+    // Guard: host_api_test hidden_dependency_fills_its_composite
+    const bool visible = this->getScene ().isEffectivelyVisible (this->getImage ());
+    if (!visible && !this->m_drawsHidden) {
 	return;
     }
 
@@ -1886,6 +1892,9 @@ void CImage::render () {
 
     for (const auto end = this->m_activePasses.end (); cur != end; ++cur) {
 	if (std::next (cur) == end) {
+	    if (!visible) {
+		break;
+	    }
 	    glColorMask (true, true, true, !keepAlpha);
 	}
 

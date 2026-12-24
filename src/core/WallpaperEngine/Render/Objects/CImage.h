@@ -212,6 +212,8 @@ private:
     bool m_textOverBackground = false;
     /** a compose layer drawn for the layer that names it in `dependencies`, effects or none (setup) */
     bool m_dependencyCompose = false;
+    /** another layer names it in `dependencies`: hidden, it still draws its composite (render) */
+    bool m_drawsHidden = false;
     GLuint m_sceneSpacePosition;
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;
