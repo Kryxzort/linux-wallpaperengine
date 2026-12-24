@@ -260,6 +260,32 @@ std::string configForAsset (const std::string& file) {
     return config.dump ();
 }
 
+/**
+ * WE's scenescript (2.8.797 scenescript64.dll, createLayer 0x181358b60) fills in `image` for a configuration that has a
+ * `color`, no `path` object (the factory's path object) and none of `model particle sprite image text light sound
+ * camera`: a solid layer, so `createLayer ({ color, size, alpha })` is a coloured rectangle with a size (2890767643's
+ * progress bar), not a plain object. A 3D scene gets the depth-tested one (its host check at vtable +0x90 is read as "the scene is
+ * perspective": Inferred, from the editor writing *_depthtest models in 3D scenes)
+ */
+std::string solidByDefault (const std::string& config, bool perspective) {
+    nlohmann::json json;
+    try {
+	json = nlohmann::json::parse (config);
+    } catch (const std::exception&) {
+	return config;
+    }
+    if (!json.is_object () || !json.contains ("color") || (json.contains ("path") && json["path"].is_object ())) {
+	return config;
+    }
+    for (const char* key : { "model", "particle", "sprite", "image", "text", "light", "sound", "camera" }) {
+	if (json.contains (key)) {
+	    return config;
+	}
+    }
+    json["image"] = perspective ? "models/util/solidlayer_depthtest.json" : "models/util/solidlayer.json";
+    return json.dump ();
+}
+
 std::string jsString (JSContext* ctx, JSValueConst value) {
     const char* str = JS_ToCString (ctx, value);
     std::string result = str == nullptr ? "" : str;
@@ -301,7 +327,8 @@ JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
 		JS_FreeValue (ctx, internal);
 		return JS_EXCEPTION;
 	    }
-	    config = jsString (ctx, text);
+	    config = solidByDefault (jsString (ctx, text),
+				     container->getScene ().getScene ().camera.projection.isPerspective);
 	    JS_FreeValue (ctx, text);
 	    JS_FreeValue (ctx, stringify);
 	    JS_FreeValue (ctx, internal);
