@@ -35,7 +35,7 @@ bool parseHandle (const JSON& key, const char* name, glm::vec2& out) {
     return true;
 }
 
-PropertyAnimation::Curve parseCurve (const JSON& keys, float offset) {
+PropertyAnimation::Curve parseCurveKeys (const JSON& keys, float offset) {
     PropertyAnimation::Curve curve;
     int last = INT_MIN;
 
@@ -110,6 +110,10 @@ DynamicValueParser::PropertyScope::~PropertyScope () {
     g_scopeKey = this->m_key;
 }
 
+PropertyAnimation::Curve DynamicValueParser::parseCurve (const JSON& keys) {
+    return keys.is_array () ? parseCurveKeys (keys, 0.0f) : PropertyAnimation::Curve {};
+}
+
 PropertyAnimationSharedPtr DynamicValueParser::parseAnimation (const JSON& animation, const JSON& value) {
     if (!animation.is_object ()) {
 	return nullptr;
@@ -168,7 +172,7 @@ PropertyAnimationSharedPtr DynamicValueParser::parseAnimation (const JSON& anima
 	    break;
 	}
 
-	curves.push_back (parseCurve (*it, curves.size () < 3 ? offsets [curves.size ()] : 0.0f));
+	curves.push_back (parseCurveKeys (*it, curves.size () < 3 ? offsets [curves.size ()] : 0.0f));
     }
 
     auto result = std::make_shared<PropertyAnimation> (

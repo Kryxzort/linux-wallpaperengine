@@ -38,9 +38,11 @@ CScene::CScene (const Wallpaper& wallpaper, RenderContext& context, AudioContext
     // WPENGINE_PARTICLE_SEED: the same particles on every run (tests); else a random seed
     if (const char* env = std::getenv ("WPENGINE_PARTICLE_SEED"); env != nullptr && *env != '\0') {
 	this->m_particleRng.seed (static_cast<std::mt19937::result_type> (std::strtoul (env, nullptr, 0)));
+	this->m_cameraPathRng.seed (static_cast<std::mt19937::result_type> (std::strtoul (env, nullptr, 0)));
     } else {
 	std::random_device device;
 	this->m_particleRng.seed (device ());
+	this->m_cameraPathRng.seed (device ());
     }
     // caller should check this, if not a std::bad_cast is good to throw
     auto scene = wallpaper.as<Scene> ();
@@ -1233,10 +1235,19 @@ glm::mat4 CScene::worldMatrixOf (const Object& object) const {
 		}
 	    }
 	}
-	world = world * localMatrixOf (*chain[i]);
+	world = world * this->placedLocalMatrixOf (*chain[i]);
     }
 
     return world;
+}
+
+glm::mat4 CScene::placedLocalMatrixOf (const Object& object) const {
+    if (object.cameraZoom != nullptr) {
+	if (const auto it = this->m_cameraPaths.find (object.id); it != this->m_cameraPaths.end () && it->second.local) {
+	    return *it->second.local;
+	}
+    }
+    return localMatrixOf (object);
 }
 
 bool CScene::drawsInWorld (const CObject& object) const {
@@ -1716,14 +1727,170 @@ void CScene::renderFade () {
     glColorMask (true, true, true, true);
 }
 
+void CScene::updateCameraPaths (float dt) {
+    for (const auto& objectPtr : this->getScene ().objects) {
+	const Object& object = *objectPtr;
+
+	if (object.cameraZoom == nullptr || object.cameraPaths.empty ()) {
+	    continue;
+	}
+
+	CameraPathState& state = this->m_cameraPaths [object.id];
+
+	if (!state.started) {
+	    // the load keeps the paths visible then, in order (GH 0x14023d390: the set +0x2f8 and the queue +0x338)
+	    state.started = true;
+	    for (size_t i = 0; i < object.cameraPaths.size (); i++) {
+		if (object.cameraPaths [i].visible->value->getBool ()) {
+		    state.usable.push_back (static_cast<int> (i));
+		    state.queue.push_back (static_cast<int> (i));
+		}
+	    }
+	}
+	// a hidden camera (or one under a hidden parent) holds its path where it is; one without visible paths does
+	// nothing
+	if (state.usable.empty () || !this->isEffectivelyVisible (object)) {
+	    continue;
+	}
+	if (state.current >= 0) {
+	    const auto& timeline = *object.cameraPaths [state.current].timeline;
+
+	    if ((timeline.getFlags () & PropertyAnimation::Finished) == 0) {
+		this->playCameraPath (object, state, dt);
+		continue;
+	    }
+	    // a finished path (a `single` one at its end) goes back to its start for next time, and the next one plays
+	    // from this frame on
+	    object.cameraPaths [state.current].timeline->play ();
+	}
+	if (this->pickCameraPath (object, state)) {
+	    this->playCameraPath (object, state, dt);
+	} else {
+	    state.current = -1;
+	}
+    }
+}
+
+bool CScene::pickCameraPath (const Object& camera, CameraPathState& state) {
+    const auto playable = [&camera] (int index) { return camera.cameraPaths [index].visible->value->getBool (); };
+    const int count = static_cast<int> (camera.cameraPaths.size ());
+
+    if (camera.cameraQueueSequential) {
+	// the next in order, all of them (hidden ones too) tried once
+	for (int tries = count; tries > 0; tries--) {
+	    state.current = (state.current + 1) % count;
+	    if (playable (state.current)) {
+		return true;
+	    }
+	}
+	return false;
+    }
+    // random: a queue of the paths visible at load, drawn from at random and filled again once empty. The draw is
+    // uniform over the queue (std::uniform_int_distribution, GH 0x14007fb80), then the first entry from there on
+    // (wrapping) that isn't the path just played; with only that one left it plays again. Up to twice as many draws as
+    // there are paths
+    state.current = -1;
+    for (int tries = count * 2; tries > 0; tries--) {
+	if (state.queue.empty ()) {
+	    state.queue = state.usable;
+	}
+	const int size = static_cast<int> (state.queue.size ());
+	const int drawn = std::uniform_int_distribution<int> (0, size - 1) (this->m_cameraPathRng);
+	int at = drawn;
+	for (int i = 0; i < size; i++) {
+	    const int candidate = (drawn + i) % size;
+	    if (!state.last.has_value () || state.queue [candidate] != *state.last) {
+		at = candidate;
+		break;
+	    }
+	}
+	const int index = state.queue [at];
+	state.queue.erase (state.queue.begin () + at);
+	state.current = index;
+	state.last = index;
+	if (playable (index)) {
+	    return true;
+	}
+    }
+    return false;
+}
+
+void CScene::playCameraPath (const Object& camera, CameraPathState& state, float dt) {
+    auto& timeline = *camera.cameraPaths [state.current].timeline;
+
+    timeline.advance (dt);
+
+    // the frame pair and blend (GH 0x14023d790): f = time / spf held in [0, length]; n = f's whole part held in
+    // [0, length − 1]; the blend f − n reaches 1 at the end, so a finished path rests on its last frame
+    const int length = timeline.getLength ();
+    const float frame = std::clamp (timeline.getTime () / (1.0f / timeline.getFps ()), 0.0f, static_cast<float> (length));
+    const int from = std::clamp (static_cast<int> (frame), 0, length - 1);
+    const int to = from + 1;
+    const float blend = frame - static_cast<float> (from);
+    const auto& curves = timeline.getCurves ();
+    const auto sample = [&curves, from, to, blend] (size_t curve, float current) {
+	if (curves [curve].empty ()) {
+	    return current;
+	}
+	return PropertyAnimation::evaluate (curves [curve], from) * (1.0f - blend)
+	    + PropertyAnimation::evaluate (curves [curve], to) * blend;
+    };
+
+    // a curve without keys keeps the camera's own value, from its world matrix (GH 0x14023e010): the eye at its
+    // translation, the centre one unit down its −z axis, up its y axis
+    const glm::mat4 world = this->worldMatrixOf (camera);
+    glm::vec3 eye (world [3]);
+    glm::vec3 center = eye - glm::normalize (glm::vec3 (world [2]));
+    glm::vec3 up = glm::normalize (glm::vec3 (world [1]));
+
+    for (size_t i = 0; i < 3; i++) {
+	eye [i] = sample (ObjectData::EyeX + i, eye [i]);
+	center [i] = sample (ObjectData::CenterX + i, center [i]);
+	up [i] = sample (ObjectData::UpX + i, up [i]);
+    }
+
+    // WE turns the look-at into the camera's origin (the eye) and angles; the same matrix here, the camera's
+    // own scale kept: its −z axis looks at the centre, its y axis is up made square to it
+    const glm::mat4 look = glm::inverse (glm::lookAt (eye, center, up));
+    bool finite = true;
+    for (int c = 0; c < 4; c++) {
+	for (int r = 0; r < 4; r++) {
+	    finite = finite && std::isfinite (look [c][r]);
+	}
+    }
+    if (finite) {
+	state.local = glm::scale (look, camera.groupScale->value->getVec3 ());
+    }
+
+    // a 2D scene's path sets the zoom (1 without a zoom curve), a 3D one's the fov (50 without a fov curve); the
+    // camera update takes them instead of the camera's own
+    if (!this->m_camera->isPerspective ()) {
+	state.zoom = sample (ObjectData::Zoom, 1.0f);
+    } else {
+	state.fov = sample (ObjectData::Fov, 50.0f);
+    }
+}
+
+const CScene::CameraPathState* CScene::playingCameraPath (const Object& camera) const {
+    const auto it = this->m_cameraPaths.find (camera.id);
+    return it == this->m_cameraPaths.end () || it->second.current < 0 ? nullptr : &it->second;
+}
+
 void CScene::updateCamera () {
     const auto& camera = this->getScene ().camera;
+
+    // the camera objects' own paths first: they move their cameras before the view is worked out (each camera's
+    // update runs before the scene's camera update, GH 0x140175620)
+    this->updateCameraPaths (std::max (
+	0.0f, this->getContext ().getContext ().renderTime - this->getContext ().getContext ().renderTimeLast
+    ));
 
     if (this->m_camera->isPerspective ()) {
 	// a 3D scene's view (GH 0x1401b8af0): the active camera object's — the last visible one — places the eye at
 	// its world position, looking down its −z axis with its y axis up, at its fov; else the scene's camera at
-	// general.fov. Then the shake moves the eye and the centre alike (GH 0x1401c7680 with z = sin t, the amplitude
-	// in world units · 0.1). The parallax, the zoom and camera paths of a 3D camera are not done
+	// general.fov; a camera playing its own path is where the path put it, at the path's fov. Then the shake moves
+	// the eye and the centre alike (GH 0x1401c7680 with z = sin t, the amplitude in world units · 0.1). The
+	// parallax and the zoom of a 3D camera are not done
 	glm::vec3 eye = this->m_camera->getEye ();
 	glm::vec3 center = this->m_camera->getCenter ();
 	glm::vec3 up = this->m_camera->getUp ();
@@ -1742,7 +1909,9 @@ void CScene::updateCamera () {
 	    eye = glm::vec3 (world[3]);
 	    center = eye - glm::vec3 (world[2]);
 	    up = glm::vec3 (world[1]);
-	    if (object.cameraFov != nullptr) {
+	    if (const auto* path = this->playingCameraPath (object); path != nullptr) {
+		fov = path->fov;
+	    } else if (object.cameraFov != nullptr) {
 		fov = object.cameraFov->value->getFloat ();
 	    }
 	    break;
@@ -1822,7 +1991,9 @@ void CScene::updateCamera () {
 	}
 
 	if (this->isEffectivelyVisible (object)) {
-	    zoom *= object.cameraZoom->value->getFloat ();
+	    // a playing path's zoom stands in for the camera's own (GH 0x140175620 reads the path's +0x3b8)
+	    const auto* path = this->playingCameraPath (object);
+	    zoom *= path != nullptr ? path->zoom : object.cameraZoom->value->getFloat ();
 	    cameraObject = true;
 	    // its world position is the eye (GH 0x140175620 in 2.8.797: the camera's world translation → the scene's
 	    // eye, as in 3D). The 2D default eye is 0 0 0, so origin 0 0 frames the canvas and the origin pans the view

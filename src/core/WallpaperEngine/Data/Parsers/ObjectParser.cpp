@@ -5,6 +5,7 @@
 
 #include "../Model/Object.h"
 #include "../Model/Project.h"
+#include "DynamicValueParser.h"
 #include "ShaderConstantParser.h"
 #include "TextureParser.h"
 #include "UserSettingParser.h"
@@ -18,6 +19,85 @@
 
 using namespace WallpaperEngine::Data::Parsers;
 using namespace WallpaperEngine::Data::Model;
+
+namespace {
+/**
+ * A camera object's `path` file and `queuemode` (2.8.797: the camera's load GH 0x14023d390 reads `paths`, each entry
+ * through GH 0x14023e5d0 — `options` through the keyframe timeline's parser GH 0x140288580, `center` / `eye` / `up` as
+ * three curves each (GH 0x14023cef0), `zoom` and `fov` as one each, when they are lists). A path whose options make no
+ * timeline (fps or length not above 0) is dropped
+ */
+void parseCameraPaths (const JSON& it, const Project& project, ObjectData& data) {
+    if (const auto mode = it.find ("queuemode"); mode != it.end () && mode->is_string ()) {
+	data.cameraQueueSequential = mode->get<std::string> () == "sequential";
+    }
+    const auto file = it.find ("path");
+    if (file == it.end () || !file->is_string () || file->get<std::string> ().empty ()) {
+	return;
+    }
+    try {
+	const auto paths = JSON::parse (project.assetLocator->readString (file->get<std::string> ()));
+	const auto list = paths.find ("paths");
+	if (list == paths.end () || !list->is_array ()) {
+	    return;
+	}
+	for (const auto& path : *list) {
+	    if (!path.is_object ()) {
+		continue;
+	    }
+	    const auto options = path.find ("options");
+	    if (options == path.end () || !options->is_object ()) {
+		continue;
+	    }
+	    const auto number = [&options] (const char* key) {
+		const auto value = options->find (key);
+		return value != options->end () && value->is_number () ? value->get<float> () : 0.0f;
+	    };
+	    const auto flag = [&options] (const char* key) {
+		const auto value = options->find (key);
+		return value != options->end () && value->is_boolean () && value->get<bool> ();
+	    };
+	    const float fps = number ("fps");
+	    const int length = static_cast<int> (number ("length"));
+	    if (fps <= 0.0f || length <= 0) {
+		continue;
+	    }
+	    std::vector<PropertyAnimation::Curve> curves (ObjectData::CameraPathCurves);
+	    const auto vec3 = [&path, &curves] (const char* key, size_t first) {
+		const auto value = path.find (key);
+		if (value == path.end () || !value->is_object ()) {
+		    return;
+		}
+		for (size_t i = 0; i < 3; i++) {
+		    if (const auto keys = value->find ("c" + std::to_string (i)); keys != value->end ()) {
+			curves [first + i] = DynamicValueParser::parseCurve (*keys);
+		    }
+		}
+	    };
+	    vec3 ("eye", ObjectData::EyeX);
+	    vec3 ("center", ObjectData::CenterX);
+	    vec3 ("up", ObjectData::UpX);
+	    if (const auto zoom = path.find ("zoom"); zoom != path.end ()) {
+		curves [ObjectData::Zoom] = DynamicValueParser::parseCurve (*zoom);
+	    }
+	    if (const auto fov = path.find ("fov"); fov != path.end ()) {
+		curves [ObjectData::Fov] = DynamicValueParser::parseCurve (*fov);
+	    }
+	    const auto mode = options->find ("mode");
+	    data.cameraPaths.push_back ({
+		.timeline = std::make_shared<PropertyAnimation> (
+		    path.value ("name", std::string ()), fps, length,
+		    mode != options->end () && mode->is_string () ? mode->get<std::string> () : std::string (),
+		    flag ("startpaused"), flag ("wraploop"), std::move (curves)
+		),
+		.visible = path.user ("visible", project.properties, true),
+	    });
+	}
+    } catch (const std::exception& e) {
+	sLog.error ("Cannot load the camera path ", file->get<std::string> (), ": ", e.what ());
+    }
+}
+} // namespace
 
 ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     const auto imageIt = it.find ("image");
@@ -93,6 +173,9 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 
     if (isCamera && it.find ("fov") != it.end ()) {
 	basedata.cameraFov = it.user ("fov", project.properties, 50.0f);
+    }
+    if (isCamera) {
+	parseCameraPaths (it, project, basedata);
     }
 
     // a model object: static MDL meshes (an image object has a string `image`, a model one `image: null`)

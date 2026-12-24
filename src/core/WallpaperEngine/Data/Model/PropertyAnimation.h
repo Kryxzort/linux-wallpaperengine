@@ -103,6 +103,8 @@ public:
     /** The events the timeline passed since the last call (name, frame), in order */
     [[nodiscard]] std::vector<std::pair<std::string, int>> takeFiredEvents ();
 
+    /** The curves, as evaluated (a `wraploop` one ends on a copy of its first key) */
+    [[nodiscard]] const std::vector<Curve>& getCurves () const { return this->m_curves; }
     /** The value of a curve at a whole frame (exposed for tests) */
     [[nodiscard]] static float evaluate (const Curve& curve, int frame);
 

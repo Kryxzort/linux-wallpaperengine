@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../JSON.h"
+#include "../Model/PropertyAnimation.h"
 #include "../Model/Types.h"
 
 #include <memory>
@@ -31,6 +32,11 @@ public:
      * @return The animation, or nullptr when it doesn't describe one
      */
     static Model::PropertyAnimationSharedPtr parseAnimation (const JSON& animation, const JSON& value);
+    /**
+     * One curve of an animation (a `c0`-style list of keyframes), read as parseAnimation reads each of its curves:
+     * a camera object's path keeps its curves under its own names (`eye`, `center`, `up`, `zoom`, `fov`)
+     */
+    static Model::PropertyAnimation::Curve parseCurve (const JSON& keys);
 
     /**
      * While one of these lives (on this thread), every value parsed with an animation is appended to `out`

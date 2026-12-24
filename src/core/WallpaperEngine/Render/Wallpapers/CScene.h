@@ -251,6 +251,34 @@ protected:
     /** The camera update (WE GH 0x1401b8af0): shake, the active camera object's zoom, general.zoom, the parallax */
     void updateCamera ();
     /**
+     * A camera object's own paths as they play (its update, GH 0x14023d790 in 2.8.797): which one plays, the random
+     * queue, and the pose and zoom / fov the playing one gave the camera
+     */
+    struct CameraPathState {
+	bool started = false;
+	/** the playing path (+0x2f0), −1 when none */
+	int current = -1;
+	/** the paths visible when the camera loaded (+0x2f8), and the random queue still to play (+0x338) */
+	std::vector<int> usable = {};
+	std::vector<int> queue = {};
+	/** the last path the random queue gave (+0x350, set at +0x354) */
+	std::optional<int> last = std::nullopt;
+	/** the camera's own matrix once a path placed it (WE writes the path's eye and turn into its origin and angles) */
+	std::optional<glm::mat4> local = std::nullopt;
+	float zoom = 1.0f;
+	float fov = 50.0f;
+    };
+    /** Plays every effectively visible camera object's own paths by dt */
+    void updateCameraPaths (float dt);
+    /** The next path of a camera (the random queue or the next in order); false when none can play */
+    bool pickCameraPath (const Object& camera, CameraPathState& state);
+    /** Advances the playing path by dt and puts the camera where it says (GH 0x14023e010) */
+    void playCameraPath (const Object& camera, CameraPathState& state, float dt);
+    /** The state of a camera object whose path plays now, else null */
+    [[nodiscard]] const CameraPathState* playingCameraPath (const Object& camera) const;
+    /** An object's own matrix, or the one its camera path gave it */
+    [[nodiscard]] glm::mat4 placedLocalMatrixOf (const Object& object) const;
+    /**
      * Camera paths (GH 0x1401b8af0): the frame's sample of `camera.paths`, advanced by dt; false without paths
      */
     bool samplePath (float dt, SceneData::Camera::PathKey& out);
@@ -326,6 +354,9 @@ private:
     std::vector<Objects::CSound*> m_sounds = {};
     std::vector<DynamicValue*> m_scriptedValues = {};
     std::mt19937 m_particleRng;
+    /** the camera objects' own paths, by object id; their random queues draw from m_cameraPathRng */
+    std::map<int, CameraPathState> m_cameraPaths = {};
+    std::mt19937 m_cameraPathRng;
     /** frames rendered while WPENGINE_HEALTH is on (layers are reported on the 1st and the 31st) */
     int m_healthFrames = 0;
     /** composeOwnerOf, by object id (built on first use from the scene data) */

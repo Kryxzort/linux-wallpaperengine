@@ -17,6 +17,7 @@
 #include "Effect.h"
 #include "Material.h"
 #include "Model.h"
+#include "PropertyAnimation.h"
 #include "Types.h"
 #include "UserSetting.h"
 #include <memory>
@@ -54,6 +55,21 @@ struct ObjectData {
      * (GH 0x1401b6660) orders by it first, ascending, then back to front
      */
     int sortOrder = 0;
+    /**
+     * A camera object's own camera paths: its `path` file (read by the camera's load, GH 0x14023d390 in 2.8.797)
+     * `{"paths": [{"visible", "options", "eye" / "center" / "up": {"c0", "c1", "c2"}, "zoom", "fov"}]}`, each path on
+     * its own keyframe timeline (`options`: fps, length, mode, startpaused, wraploop), its curves in CameraPathCurve
+     * order. A curve with no keys keeps the camera's own value
+     */
+    struct CameraPath {
+	std::shared_ptr<PropertyAnimation> timeline;
+	UserSettingUniquePtr visible;
+    };
+    enum CameraPathCurve : size_t { EyeX = 0, CenterX = 3, UpX = 6, Zoom = 9, Fov = 10, CameraPathCurves = 11 };
+    std::vector<CameraPath> cameraPaths = {};
+    /** A camera object's `queuemode` (+0x360, an enum of the camera's table GH 0x14023eb00): false = random, true =
+     *  sequential */
+    bool cameraQueueSequential = false;
 };
 
 /**
