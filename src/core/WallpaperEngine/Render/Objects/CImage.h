@@ -210,6 +210,8 @@ private:
 
     /** a text layer with effects: its picture starts as the background under it (updateActivePasses) */
     bool m_textOverBackground = false;
+    /** a compose layer drawn for the layer that names it in `dependencies`, effects or none (setup) */
+    bool m_dependencyCompose = false;
     GLuint m_sceneSpacePosition;
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;

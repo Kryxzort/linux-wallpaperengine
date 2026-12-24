@@ -1028,8 +1028,14 @@ void CImage::setup () {
     // (GH 0x1402321d0: the background copy or a clear, then its subtree, GH 0x140218260), effects or none
     const bool composes = this->m_image.model->passthrough
 	&& (this->getScene ().composesChildren (this->m_image) || !this->m_image.copyBackground->value->getBool ());
+    // a compose layer another object names in its `dependencies` draws through its composite like every dependency
+    // (flag 0x10, below), effects or none: its `_rt_imageLayerComposite_<id>_a` is the background under it, which
+    // 3243449890's clipping-mask triangles read (an unbuilt one leaves them an empty composite: black triangles where
+    // WE shows the background). Guard: host_api_test compose_dependency_holds_the_background
+    this->m_dependencyCompose
+	= this->m_image.model->passthrough && !composes && this->getScene ().isDependency (this->getId ());
 
-    if (this->m_image.model->passthrough && !composes) {
+    if (this->m_image.model->passthrough && !composes && !this->m_dependencyCompose) {
 	// passthrough images without effects are bad, do not draw them
 	if (this->m_image.effects.empty ()) {
 	    return;
@@ -1321,8 +1327,10 @@ void CImage::setup () {
     // a layer another object names in its `dependencies` takes flag 0x10 too (CScene::isDependency), so its
     // `_rt_imageLayerComposite_<id>_a` holds its picture: 3354740764's clouds (procedural_noise LAYERED) read the
     // white 4 x 4 solid layer 51 that way. Ours drew it straight to the screen and the clouds read an empty composite
-    // (0 0 0 0), which set their noise's alpha a quarter lower: the dark clouds covered the bottom of the grass
-    const bool dependencyPass = !this->m_image.model->passthrough && this->getScene ().isDependency (this->getId ());
+    // (0 0 0 0), which set their noise's alpha a quarter lower: the dark clouds covered the bottom of the grass. A
+    // compose layer that draws a subtree of its own keeps its group target (none in the library is a dependency)
+    const bool dependencyPass
+	= (!this->m_image.model->passthrough || this->m_dependencyCompose) && this->getScene ().isDependency (this->getId ());
     if (!debug.baseOnly && !isShape && (blendPass || fogPass || dependencyPass)) {
 	this->m_materials.colorBlending.material = MaterialParser::load (
 	    this->getScene ().getScene ().project,
@@ -1790,7 +1798,8 @@ void CImage::render () {
 
     // a passthrough layer is only its effects: with none visible it draws nothing (as it isn't built when none can be),
     // unless it composes: its subtree and background are its picture
-    if (this->m_image.model->passthrough && this->m_visibleEffects == 0 && this->m_composeTarget == nullptr) {
+    if (this->m_image.model->passthrough && this->m_visibleEffects == 0 && this->m_composeTarget == nullptr
+	&& !this->m_dependencyCompose) {
 	return;
     }
 
