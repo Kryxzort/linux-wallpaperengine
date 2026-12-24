@@ -372,6 +372,8 @@ private:
     mutable std::map<int, std::optional<int>> m_composeOwners = {};
     /** isDependency's ids, gathered on first use */
     mutable std::optional<std::set<int>> m_dependencyIds = std::nullopt;
+    /** the ids createObject / addObjectToRenderOrder are in the middle of: a cycle of `dependencies` ends there */
+    std::set<int> m_objectsInProgress = {};
     mutable bool m_composeOwnersBuilt = false;
     std::map<int, std::shared_ptr<CFBO>> m_composeTargets = {};
     glm::vec2 m_mousePosition = {};

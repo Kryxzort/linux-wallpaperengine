@@ -544,6 +544,13 @@ Render::CObject* CScene::createObject (const Object& object) {
 	return current->second;
     }
 
+    // two layers that mask each other, or a layer that depends on its own child: the one being built already is built
+    // once, by the call further out (WE only marks the ids `dependencies` names, GH 0x1401736b0; it follows none).
+    // Guard: host_api_test dependency_cycle_builds_each_layer_once
+    if (!this->m_objectsInProgress.insert (object.id).second) {
+	return nullptr;
+    }
+
     // check dependencies too!
     for (const auto& cur : object.dependencies) {
 	// self-dependency is a possibility...
@@ -580,6 +587,7 @@ Render::CObject* CScene::createObject (const Object& object) {
 	this->m_objects.emplace (renderObject->getId (), renderObject);
     }
 
+    this->m_objectsInProgress.erase (object.id);
     return renderObject;
 }
 
@@ -640,8 +648,8 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 void CScene::addObjectToRenderOrder (const Object& object) {
     const auto obj = this->m_objects.find (object.id);
 
-    // ignores not created objects like particle systems
-    if (obj == this->m_objects.end ()) {
+    // ignores not created objects like particle systems, and one whose dependencies lead back to it (createObject)
+    if (obj == this->m_objects.end () || !this->m_objectsInProgress.insert (object.id).second) {
 	return;
     }
 
@@ -670,6 +678,8 @@ void CScene::addObjectToRenderOrder (const Object& object) {
     if (renderIt == this->m_objectsByRenderOrder.end ()) {
 	this->m_objectsByRenderOrder.emplace_back (obj->second);
     }
+
+    this->m_objectsInProgress.erase (object.id);
 }
 
 Scripting::ScriptEngine& CScene::getScriptEngine () const { return *this->m_scriptEngine; }
