@@ -3,6 +3,8 @@
 #include "WallpaperEngine/Health.h"
 #include "WallpaperEngine/Logging/Log.h"
 
+#include <cctype>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -633,6 +635,162 @@ std::string clipFunctions (const std::string& source) {
 	   "void clip (vec2 x) { if (any (lessThan (x, vec2 (0.0)))) discard; }\n"
 	   "void clip (vec3 x) { if (any (lessThan (x, vec3 (0.0)))) discard; }\n"
 	   "void clip (vec4 x) { if (any (lessThan (x, vec4 (0.0)))) discard; }\n";
+}
+
+namespace {
+/** The top-level arguments [begin, end) of the call whose `(` is at `open`, and its `)`; false when it isn't closed */
+bool callArguments (std::string_view text, size_t open, std::vector<std::pair<size_t, size_t>>& args, size_t& close) {
+    int depth = 0;
+    size_t start = open + 1;
+    for (size_t i = open; i < text.size (); i++) {
+	const char c = text[i];
+	if (c == '(' || c == '[') {
+	    depth++;
+	} else if (c == ')' || c == ']') {
+	    if (--depth == 0) {
+		args.emplace_back (start, i);
+		close = i;
+		return true;
+	    }
+	} else if (c == ',' && depth == 1) {
+	    args.emplace_back (start, i);
+	    start = i + 1;
+	}
+    }
+    return false;
+}
+
+std::string_view trimmed (std::string_view text) {
+    const size_t begin = Scan::skipSpace (text, 0);
+    size_t end = text.size ();
+    while (end > begin && Scan::isSpace (text[end - 1])) {
+	end--;
+    }
+    return text.substr (begin, end - begin);
+}
+
+/** Whether `text` has an operator outside brackets that binds looser than `*` and `/` (a sign, a comparison, …) */
+bool hasLooseOperator (std::string_view text) {
+    int depth = 0;
+    for (const char c : text) {
+	if (c == '(' || c == '[') {
+	    depth++;
+	} else if (c == ')' || c == ']') {
+	    depth--;
+	} else if (depth == 0 && std::string_view ("+-<>=!&|^?:,").find (c) != std::string_view::npos) {
+	    return true;
+	}
+    }
+    return false;
+}
+
+/** One edge: the same text, or two numeric literals of one value (`1` and `1.0`) */
+bool sameEdge (std::string_view a, std::string_view b) {
+    if (a == b) {
+	return true;
+    }
+    auto number = [] (std::string_view s, double& v) {
+	std::string t (s);
+	if (!t.empty () && (t.back () == 'f' || t.back () == 'F')) {
+	    t.pop_back ();
+	}
+	if (t.empty () || !(std::isdigit (static_cast<unsigned char> (t[0])) || t[0] == '.')) {
+	    return false;
+	}
+	char* end = nullptr;
+	v = std::strtod (t.c_str (), &end);
+	return end != nullptr && *end == '\0';
+    };
+    double x = 0.0;
+    double y = 0.0;
+    return number (a, x) && number (b, y) && x == y;
+}
+} // namespace
+
+std::string zeroWidthSmoothsteps (const std::string& source) {
+    if (!Scan::hasWord (source, "smoothstep")) {
+	return source;
+    }
+    std::vector<size_t> calls;
+    Scan::anyWord (source, "smoothstep", [&] (size_t at, size_t end) {
+	const size_t k = Scan::skipSpace (source, end);
+	if (k < source.size () && source[k] == '(') {
+	    calls.push_back (at);
+	}
+	return false;
+    });
+    std::string out = source;
+    // the last call first: one inside another's arguments is rewritten before the one around it is read
+    for (auto it = calls.rbegin (); it != calls.rend (); ++it) {
+	const size_t at = *it;
+	const size_t open = out.find ('(', at);
+	std::vector<std::pair<size_t, size_t>> args;
+	size_t close = 0;
+	if (!callArguments (out, open, args, close) || args.size () != 3) {
+	    continue;
+	}
+	const std::string_view text (out);
+	const auto arg = [&] (size_t i) { return trimmed (text.substr (args[i].first, args[i].second - args[i].first)); };
+	const std::string_view edge = arg (0);
+	const std::string_view second = arg (1);
+	if (edge.empty () || hasLooseOperator (edge)) {
+	    continue;
+	}
+	// `<edge> ± <width>`: the first argument's edge, a sign, a width with no looser operator in it
+	size_t sign = std::string_view::npos;
+	int depth = 0;
+	for (size_t i = 1; i < second.size () && sign == std::string_view::npos; i++) {
+	    const char c = second[i];
+	    if (c == '(' || c == '[') {
+		depth++;
+	    } else if (c == ')' || c == ']') {
+		depth--;
+	    } else if (depth == 0 && (c == '+' || c == '-')) {
+		sign = i;
+	    }
+	}
+	if (sign == std::string_view::npos || !sameEdge (edge, trimmed (second.substr (0, sign)))) {
+	    continue;
+	}
+	const std::string_view width = trimmed (second.substr (sign + 1));
+	if (width.empty () || hasLooseOperator (width)) {
+	    continue;
+	}
+	const std::string call = std::string (second[sign] == '-' ? "_wp_smoothstep_fall (" : "_wp_smoothstep_rise (")
+	    + std::string (edge) + ", " + std::string (width) + ", " + std::string (arg (2)) + ")";
+	out.replace (at, close + 1 - at, call);
+    }
+    return out;
+}
+
+std::string zeroWidthSmoothstepFunctions (const std::string& source) {
+    const bool fall = Scan::hasWord (source, "_wp_smoothstep_fall");
+    const bool rise = Scan::hasWord (source, "_wp_smoothstep_rise");
+    if (!fall && !rise) {
+	return "";
+    }
+    std::string out;
+    const auto add = [&] (const char* name, const char* sign, const char* compare, const char* compareVec) {
+	for (const std::string t : { "float", "vec2", "vec3", "vec4" }) {
+	    // a select, never arithmetic: the smoothstep a zero width skips is NaN
+	    const std::string head = t + " " + name + " (";
+	    const std::string ramp = "smoothstep (a, a " + std::string (sign) + " e, x)";
+	    if (t == "float") {
+		out += head + "float a, float e, float x) { return e == 0.0 ? float (x " + compare + " a) : " + ramp + "; }\n";
+		continue;
+	    }
+	    out += head + t + " a, " + t + " e, " + t + " x) { return mix (" + ramp + ", " + t + " (" + compareVec + " (x, a)), equal (e, " + t + " (0.0))); }\n";
+	    out += head + "float a, " + t + " e, " + t + " x) { return " + name + " (" + t + " (a), e, x); }\n";
+	    out += head + "float a, float e, " + t + " x) { return e == 0.0 ? " + t + " (" + compareVec + " (x, " + t + " (a))) : " + ramp + "; }\n";
+	}
+    };
+    if (fall) {
+	add ("_wp_smoothstep_fall", "-", "<", "lessThan");
+    }
+    if (rise) {
+	add ("_wp_smoothstep_rise", "+", ">", "greaterThan");
+    }
+    return out;
 }
 
 std::string dropUnmatchedEndifs (const std::string& source) {

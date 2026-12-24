@@ -1101,8 +1101,11 @@ void ShaderUnit::runTextPasses () {
     std::string body = this->applyWritableFragmentVaryings (this->applyFragmentTexCoordCompatibility (
 	this->applyFragmentVaryingDeclarations (this->applyLinkedVaryingCompatibility (this->m_preprocessed))
     ));
-    body = WERules::renameReservedWords (WERules::falsifyUnreadableIfs (this->applyBuiltinDeclarations (body)));
+    body = WERules::zeroWidthSmoothsteps (
+	WERules::renameReservedWords (WERules::falsifyUnreadableIfs (this->applyBuiltinDeclarations (body)))
+    );
     this->m_final += WERules::intrinsicOverloads (body);
+    this->m_final += WERules::zeroWidthSmoothstepFunctions (body);
     if (this->m_type == GLSLContext::UnitType_Fragment) {
 	this->m_final += WERules::clipFunctions (body);
     }

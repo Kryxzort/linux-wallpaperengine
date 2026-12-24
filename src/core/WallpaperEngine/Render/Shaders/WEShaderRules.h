@@ -79,6 +79,19 @@ std::string intrinsicOverloads (const std::string& source);
  */
 std::string clipFunctions (const std::string& source);
 
+/**
+ * A smoothstep whose second edge is the first plus or minus a width, `smoothstep (A, A - E, x)` /
+ * `smoothstep (A, A + E, x)`, as `_wp_smoothstep_fall` / `_wp_smoothstep_rise (A, E, x)`. FXC multiplies `x - A` by
+ * the reciprocal of the folded `-E` / `+E` (the fade effect 3124095265's blob in 3490034653: `div 1 / -cb0[0].y`), so
+ * a width of 0 is a step there: 1 below A falling, 1 above A rising. GLSL leaves equal edges undefined and NVIDIA's
+ * compiler splits the division into x / d - A / d: inf - inf, NaN, saturated to 0. A non-zero width is the plain
+ * smoothstep. Inferred from that blob: other edge pairs are left as they are
+ */
+std::string zeroWidthSmoothsteps (const std::string& source);
+
+/** The `_wp_smoothstep_fall` / `_wp_smoothstep_rise` overloads a unit's text calls (empty when it calls neither) */
+std::string zeroWidthSmoothstepFunctions (const std::string& source);
+
 /** An `#endif` with no open `#if` dropped (GH 0x140199cf0 ignores it); the line stays, empty */
 std::string dropUnmatchedEndifs (const std::string& source);
 
