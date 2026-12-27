@@ -321,8 +321,6 @@ private:
     glm::vec3 m_childOrigin { 0.0f };
     glm::vec3 m_childOffset { 0.0f };
     glm::mat3 m_childLinear { 1.0f };
-    /** m_childLinear without its scale */
-    glm::mat3 m_childTurn { 1.0f };
     glm::mat3 m_childLinearInverse { 1.0f };
     float m_childSizeScale { 1.0f };
     /** an event child's instance: simulated, drawn through its child entry's renderer (no GL objects of its own) */

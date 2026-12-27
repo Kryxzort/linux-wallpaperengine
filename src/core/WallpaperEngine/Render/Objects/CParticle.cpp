@@ -125,7 +125,6 @@ CParticle::CParticle (
     linear = glm::rotate (linear, -angles.z, glm::vec3 (0, 0, 1));
     linear = glm::rotate (linear, angles.y, glm::vec3 (0, 1, 0));
     linear = glm::rotate (linear, -angles.x, glm::vec3 (1, 0, 0));
-    m_childTurn = glm::mat3 (linear);
     linear = glm::scale (linear, child.scale);
     // the child's scale spreads the particles of both kinds; only a local one's sprites grow with it (placeWorldSpace)
     if (!m_worldSpace) {
@@ -1348,10 +1347,10 @@ void CParticle::placeWorldSpace (ParticleInstance& p) const {
     // WE 2.8.797, captures of still sprites on objects and children at scale 3 and 4, turned by 30 and 90 degrees: the
     // whole chain's scale and angles take the spawn distances (a ring of 40 at scale 4 is one of 160), the control
     // point's offset and the initializers' velocities (10 moves 40 px/s). They don't take the size of the sprites, the
-    // operators' forces, or the emitter's speed, which goes out along the scaled offset
+    // operators' forces, the emitter's own origin (30 to the right stays 30 to the right), or the emitter's speed, which
+    // goes out along the scaled offset
     const glm::mat3 linear (m_emitterToScene);
-    const glm::vec3 origin = linear * (m_childLinearInverse * (m_childTurn * m_spawnOrigin));
-    p.position = glm::vec3 (m_emitterToScene * glm::vec4 (p.position - m_spawnOrigin, 1.0f)) + origin;
+    p.position = glm::vec3 (m_emitterToScene * glm::vec4 (p.position - m_spawnOrigin, 1.0f)) + m_spawnOrigin;
     glm::vec3 outward = linear * m_spawnVelocity;
     const float length = glm::length (outward);
     outward = length > 0.0f ? outward * (glm::length (m_spawnVelocity) / length) : glm::vec3 (0.0f);
