@@ -64,6 +64,9 @@ struct ParticleInstance {
 
     bool alive { false };
 
+    /** `ropetrail`: how many places of its trail it has kept */
+    uint32_t trailCount { 0 };
+
     // Get normalized lifetime position (0.0 to 1.0)
     float getLifetimePos () const { return lifetime > 0.0f ? (age / lifetime) : 1.0f; }
 
@@ -273,6 +276,11 @@ protected:
 	const RibbonPoint& before, const RibbonPoint& start, const RibbonPoint& end, const RibbonPoint& after, float vStart,
 	float vEnd
     );
+    /** a `ropetrail`'s: one behind each particle */
+    void buildTrails (const CParticle& source);
+    /** gives the new particles their trail's first place */
+    void beginTrails ();
+    void stepTrails (float dt);
     void addRibbonVertices (const glm::vec3& centre, const glm::vec3& across, const glm::vec4& color, float v);
     void smoothRibbonUVs (float uvScale);
     void setupPass ();
@@ -415,10 +423,18 @@ private:
     float m_trailLength { 0.05f };
     float m_trailMaxLength { 10.0f };
     float m_trailMinLength { 0.0f };
+    /** `ropetrail`: the places each particle keeps (0 for every other renderer, which keeps none), m_trailPoints per slot of
+     *  m_particles as a ring whose newest is at m_trailNewest for all; the interval between two and the time to the next */
+    static constexpr float MAX_TRAIL_POINTS = 256.0f;
+    uint32_t m_trailPoints { 0 };
+    std::vector<glm::vec3> m_trail;
+    uint32_t m_trailNewest { 0 };
+    float m_trailInterval { 0.0f };
+    float m_trailTimer { 0.0f };
+    bool m_prewarming { false };
     // Rope renderer (rope + ropetrail both use genericropeparticle shader)
     bool m_useRopeRenderer { false };
     int m_ropeSubdivision { 4 }; // Catmull-Rom subdivisions between points (smoothing)
-    int m_ropeSegments { 4 }; // ropetrail: historical position snapshots per particle
     float m_ropeUVScale { 1.0f };
     bool m_ropeUVScrolling { false };
     bool m_ropeUVSmoothing { true }; // rope only

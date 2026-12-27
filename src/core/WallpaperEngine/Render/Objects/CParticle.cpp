@@ -64,9 +64,8 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 	    m_ropeUVSmoothing = renderer.uvSmoothing;
 
 	    if (renderer.name == "ropetrail") {
-		m_useTrailRenderer = true;
-		m_trailLength = renderer.length;
-		m_ropeSegments = std::max (2, static_cast<int> (renderer.segments));
+		m_trailPoints = static_cast<uint32_t> (std::clamp (renderer.segments, 2.0f, MAX_TRAIL_POINTS));
+		m_trailInterval = renderer.length / static_cast<float> (m_trailPoints);
 	    }
 	} else if (renderer.name == "spritetrail") {
 	    // spritetrail uses genericparticle with TRAILRENDERER combo
@@ -82,6 +81,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     m_maxParticles = particle.maxCount > 0 ? particle.maxCount : DEFAULT_MAX_PARTICLES;
 
     m_particles.resize (m_maxParticles);
+    m_trail.resize (static_cast<size_t> (m_maxParticles) * m_trailPoints);
 
     // a rope's buffers grow with its ribbon (addRibbonVertices); a sprite is 4 vertices and 6 indices
     if (!m_useRopeRenderer) {
@@ -265,10 +265,12 @@ void CParticle::prewarm () {
     if (m_particle.startTime > 0.0f) {
 	const float step = m_particle.maxCount < 500 ? 0.05f : 0.2f;
 	float simulated = 0.0f;
+	m_prewarming = true;
 	do {
 	    update (step);
 	    simulated += step;
 	} while (simulated < m_particle.startTime);
+	m_prewarming = false;
     }
 }
 
@@ -494,6 +496,7 @@ void CParticle::drawChildren () {
 
 void CParticle::resetSystem () {
     m_particleCount = 0;
+    m_trailTimer = 0.0f;
     for (auto& p : m_particles) {
 	p.alive = false;
     }
@@ -789,6 +792,8 @@ void CParticle::update (float dt) {
 	}
     }
 
+    beginTrails ();
+
     // Update particle age, once a frame by the whole step (2.8.797: before the interpreter, 0x140209a50)
     for (uint32_t i = 0; i < m_particleCount; i++) {
 	m_particles[i].age += dt;
@@ -862,6 +867,7 @@ void CParticle::update (float dt) {
 	if (m_particles[readIdx].isAlive ()) {
 	    if (writeIdx != readIdx) {
 		m_particles[writeIdx] = m_particles[readIdx];
+		std::copy_n (m_trail.begin () + readIdx * m_trailPoints, m_trailPoints, m_trail.begin () + writeIdx * m_trailPoints);
 	    }
 	    writeIdx++;
 	} else if (m_hasEventChildren) {
@@ -869,6 +875,7 @@ void CParticle::update (float dt) {
 	}
     }
     m_particleCount = writeIdx;
+    stepTrails (dt);
 
     // the children: follow ones move with their particles, then every instance steps; dead particles' death
     // children start where they died (GH 0x14025c2e0)
@@ -1295,6 +1302,7 @@ void CParticle::spawnParticle (ParticleInstance& p, const glm::vec3& velocity) {
     p.lifetime = lifetimeOverride ();
     p.age = 0.0f;
     p.alive = true;
+    p.trailCount = 0;
     p.frame = -1.0f;
     p.random = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 
@@ -2282,8 +2290,7 @@ void CParticle::setupPass () {
 	// size, not padded), where the plain walk with frameWidth = 1 / cols is that same walk (checked on the birds:
 	// the NPOT walk over that upload cut them up), so it stays off
     }
-    // (a ribbon's texture coordinates are computed here: addRibbonVertices)
-    if (m_useTrailRenderer && !m_useRopeRenderer) {
+    if (m_useTrailRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;
     }
 
@@ -2964,6 +2971,75 @@ void CParticle::buildRope (const CParticle& source) {
     }
 }
 
+void CParticle::beginTrails () {
+    // a `ropetrail` particle's trail starts where the particle was before its first live step: where it was emitted, or
+    // where the prewarm left it (WE 2.9.78: a system with `starttime` 3 starts without trails)
+    if (m_trailPoints == 0 || m_prewarming) {
+	return;
+    }
+    for (uint32_t i = 0; i < m_particleCount; i++) {
+	if (m_particles[i].trailCount == 0) {
+	    m_trail[static_cast<size_t> (i) * m_trailPoints + m_trailNewest] = m_particles[i].position;
+	    m_particles[i].trailCount = 1;
+	}
+    }
+}
+
+void CParticle::stepTrails (float dt) {
+    // Every length / segments s of the system's own clock (its `rate` applied) each particle's place is kept, all at the
+    // same step; the last `segments` ones are its trail. The clock starts with a first place at the first step with
+    // particles, and starts again from 0 at each: what the step went past the interval is lost (WE 2.9.78 at 30 fps:
+    // length 1, 4 segments: a place every 8 frames, 0.267 s)
+    if (m_trailPoints == 0 || m_prewarming || m_particleCount == 0) {
+	return;
+    }
+    m_trailTimer -= dt;
+    if (m_trailTimer > 0.0f) {
+	return;
+    }
+    m_trailTimer = m_trailInterval;
+    m_trailNewest = (m_trailNewest + 1) % m_trailPoints;
+    for (uint32_t i = 0; i < m_particleCount; i++) {
+	m_trail[static_cast<size_t> (i) * m_trailPoints + m_trailNewest] = m_particles[i].position;
+	m_particles[i].trailCount = std::min (m_particles[i].trailCount + 1, m_trailPoints);
+    }
+}
+
+void CParticle::buildTrails (const CParticle& source) {
+    // One ribbon per particle, from where it is now through the places it kept, newest first, all of it at the particle's
+    // size, colour and alpha of now. The texture's v goes from 0 at the particle to 1 over the places' number less one:
+    // the piece to the newest place counts for the part of the interval that has passed (genericropeparticle.vert's
+    // TRAILRENDERER), so v is over 1 past the last whole interval of a full trail and fits a trail still growing
+    const float passed = source.m_trailInterval > 0.0f
+	? std::clamp (1.0f - source.m_trailTimer / source.m_trailInterval, 0.0f, 1.0f)
+	: 0.0f;
+    const uint32_t points = source.m_trailPoints;
+    for (uint32_t i = 0; i < source.m_particleCount; i++) {
+	const auto& p = source.m_particles[i];
+	const uint32_t count = p.trailCount;
+	if (count == 0 || !(p.size > 0.0f)) {
+	    continue;
+	}
+	// point 0 is the particle, point k its k-th newest place
+	const auto point = [&] (uint32_t k) {
+	    const size_t slot = (source.m_trailNewest + points + 1 - k) % points;
+	    return RibbonPoint { k == 0 ? p.position : source.m_trail[static_cast<size_t> (i) * points + slot], p.size,
+				 glm::vec4 (p.color, p.alpha) };
+	};
+	const float whole = static_cast<float> (count - 1) + (count < points ? passed : 0.0f);
+	const auto v = [&] (uint32_t k) {
+	    return k == 0 || whole <= 0.0f ? 0.0f : (static_cast<float> (k - 1) + passed) / whole;
+	};
+	m_ribbonOpen = false;
+	for (uint32_t k = 0; k < count; k++) {
+	    const RibbonPoint start = point (k), end = point (k + 1);
+	    addRibbonSegment (
+		k > 0 ? point (k - 1) : start, start, end, k + 2 <= count ? point (k + 2) : end, v (k), v (k + 1)
+	    );
+	}
+    }
+}
+
 void CParticle::smoothRibbonUVs (float uvScale) {
     // (a vertex pair's start holds its centre: centre - across + 1)
     const size_t sections = m_vertices.size () / (2 * ROPE_FLOATS_PER_VERTEX);
@@ -2996,7 +3072,11 @@ void CParticle::renderRope (const CParticle& source) {
     m_vertices.clear ();
     m_indices.clear ();
     m_ribbonOpen = false;
-    buildRope (source);
+    if (m_trailPoints > 0) {
+	buildTrails (source);
+    } else {
+	buildRope (source);
+    }
     m_activeIndexCount = static_cast<GLsizei> (m_indices.size ());
     if (m_activeIndexCount == 0) {
 	return;
