@@ -66,6 +66,9 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 	    if (renderer.name == "ropetrail") {
 		m_trailPoints = static_cast<uint32_t> (std::clamp (renderer.segments, 2.0f, MAX_TRAIL_POINTS));
 		m_trailInterval = renderer.length / static_cast<float> (m_trailPoints);
+		// WE's shader fades only a scrolling trail (TRAILFADEALPHA / TRAILFADESIZE inside TRAILSCROLLALPHA)
+		m_trailFadeAlpha = renderer.uvScrolling && renderer.fadeAlpha;
+		m_trailFadeSize = renderer.uvScrolling && renderer.fadeSize;
 	    }
 	} else if (renderer.name == "spritetrail") {
 	    // spritetrail uses genericparticle with TRAILRENDERER combo
@@ -3001,7 +3004,7 @@ void CParticle::stepTrails (float dt) {
     m_trailNewest = (m_trailNewest + 1) % m_trailPoints;
     for (uint32_t i = 0; i < m_particleCount; i++) {
 	m_trail[static_cast<size_t> (i) * m_trailPoints + m_trailNewest] = m_particles[i].position;
-	m_particles[i].trailCount = std::min (m_particles[i].trailCount + 1, m_trailPoints);
+	m_particles[i].trailCount++;
     }
 }
 
@@ -3009,26 +3012,39 @@ void CParticle::buildTrails (const CParticle& source) {
     // One ribbon per particle, from where it is now through the places it kept, newest first, all of it at the particle's
     // size, colour and alpha of now. The texture's v goes from 0 at the particle to 1 over the places' number less one:
     // the piece to the newest place counts for the part of the interval that has passed (genericropeparticle.vert's
-    // TRAILRENDERER), so v is over 1 past the last whole interval of a full trail and fits a trail still growing
+    // TRAILRENDERER), so v is over 1 past the last whole interval of a full trail and fits a trail still growing. With
+    // `uvscrolling` v stays with the places instead: 0 at the particle's first step, one trail's worth more each
+    // `segments` - 1 places. `uvscale` divides the lengths, of a trail (but not the test whether it still grows) or of the
+    // scroll. Checked against WE 2.9.78 with a texture that is its own UV map
     const float passed = source.m_trailInterval > 0.0f
 	? std::clamp (1.0f - source.m_trailTimer / source.m_trailInterval, 0.0f, 1.0f)
 	: 0.0f;
     const uint32_t points = source.m_trailPoints;
+    const float uvScale = m_ropeUVScale > 0.0f ? m_ropeUVScale : 1.0f;
+    const auto wholeTrail = static_cast<float> (points - 1);
     for (uint32_t i = 0; i < source.m_particleCount; i++) {
 	const auto& p = source.m_particles[i];
-	const uint32_t count = p.trailCount;
+	const uint32_t count = std::min (p.trailCount, points);
 	if (count == 0 || !(p.size > 0.0f)) {
 	    continue;
 	}
-	// point 0 is the particle, point k its k-th newest place
+	// how many places behind the particle point k is: 0 is the particle, k its k-th newest place
+	const auto behind = [&] (uint32_t k) { return k == 0 ? 0.0f : static_cast<float> (k - 1) + passed; };
 	const auto point = [&] (uint32_t k) {
 	    const size_t slot = (source.m_trailNewest + points + 1 - k) % points;
-	    return RibbonPoint { k == 0 ? p.position : source.m_trail[static_cast<size_t> (i) * points + slot], p.size,
-				 glm::vec4 (p.color, p.alpha) };
+	    const float fade
+		= m_trailFadeAlpha || m_trailFadeSize ? std::sin (std::min (behind (k) / wholeTrail, 1.0f) * 3.141f) : 1.0f;
+	    return RibbonPoint { k == 0 ? p.position : source.m_trail[static_cast<size_t> (i) * points + slot],
+				 m_trailFadeSize ? p.size * fade : p.size,
+				 glm::vec4 (p.color, m_trailFadeAlpha ? p.alpha * fade : p.alpha) };
 	};
-	const float whole = static_cast<float> (count - 1) + (count < points ? passed : 0.0f);
+	const float length = static_cast<float> (count) / uvScale;
+	const float whole = length - 1.0f + (length < static_cast<float> (points) ? passed : 0.0f);
 	const auto v = [&] (uint32_t k) {
-	    return k == 0 || whole <= 0.0f ? 0.0f : (static_cast<float> (k - 1) + passed) / whole;
+	    if (m_ropeUVScrolling) {
+		return (static_cast<float> (p.trailCount) - 2.0f + passed - behind (k)) / wholeTrail * uvScale;
+	    }
+	    return k == 0 || whole <= 0.0f ? 0.0f : behind (k) / whole;
 	};
 	m_ribbonOpen = false;
 	for (uint32_t k = 0; k < count; k++) {

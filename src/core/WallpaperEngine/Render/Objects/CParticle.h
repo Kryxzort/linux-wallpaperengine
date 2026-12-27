@@ -64,7 +64,7 @@ struct ParticleInstance {
 
     bool alive { false };
 
-    /** `ropetrail`: how many places of its trail it has kept */
+    /** `ropetrail`: how many places of its trail it has kept so far, the dropped ones too */
     uint32_t trailCount { 0 };
 
     // Get normalized lifetime position (0.0 to 1.0)
@@ -432,6 +432,8 @@ private:
     float m_trailInterval { 0.0f };
     float m_trailTimer { 0.0f };
     bool m_prewarming { false };
+    bool m_trailFadeAlpha { false };
+    bool m_trailFadeSize { false };
     // Rope renderer (rope + ropetrail both use genericropeparticle shader)
     bool m_useRopeRenderer { false };
     int m_ropeSubdivision { 4 }; // Catmull-Rom subdivisions between points (smoothing)
