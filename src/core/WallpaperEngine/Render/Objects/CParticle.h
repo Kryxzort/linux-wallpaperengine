@@ -282,6 +282,8 @@ protected:
     void beginTrails ();
     void stepTrails (float dt);
     void addRibbonVertices (const glm::vec3& centre, const glm::vec3& across, const glm::vec4& color, float v);
+    /** the `right` genericropeparticle.vert makes of a cross-section's `along` and size */
+    [[nodiscard]] glm::vec3 ribbonShaderRight (const glm::vec3& along, float size) const;
     void smoothRibbonUVs (float uvScale);
     void setupPass ();
     void setupGeometryCallbacks ();
@@ -440,7 +442,12 @@ private:
     float m_ropeUVScale { 1.0f };
     bool m_ropeUVScrolling { false };
     bool m_ropeUVSmoothing { true }; // rope only
-    /** the ribbon being built: the direction it faces, and whether the next cross-section joins the last one */
+    /** how far before the middle of a 2D scene its eye is, for what a ribbon faces */
+    static constexpr float FLAT_EYE_DISTANCE = 2000.0f;
+    /** the ribbon being built, in the system's space: the eye it faces (or the fixed direction, which the shader always
+     *  takes), and whether the next cross-section joins the last one */
+    bool m_ribbonFacesEye { true };
+    glm::vec3 m_ribbonEye { 0.0f };
     glm::vec3 m_ribbonForward { 0.0f, 0.0f, 1.0f };
     bool m_ribbonOpen { false };
     /** the rope shader's attributes that are the same for every vertex */

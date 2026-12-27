@@ -2896,8 +2896,14 @@ void CParticle::addRibbonSegment (
     // segment's ends and their neighbours, clamped to them at the rope's ends): a bezier with the inner points start +
     // 0.15 (end - before) and end + 0.15 (start - after), cut at the smoothstep of even steps; the cross-section's half
     // width goes from the one at the start to the one at the end, each square to its neighbours' line
-    const auto across = [this] (const glm::vec3& along, float size) {
-	return glm::normalize (glm::cross (m_ribbonForward, along)) * size;
+    // it faces the eye from the segment's middle, unless the renderer's orientation is upright or fixed. (WE has the
+    // middle minus the eye: this space is WE's mirrored in y, where a cross product points to the other side, and the
+    // texture would lie mirrored across the ribbon)
+    const glm::vec3 facing = m_ribbonFacesEye
+	? glm::normalize (m_ribbonEye - 0.5f * (start.position + end.position))
+	: m_ribbonForward;
+    const auto across = [&facing] (const glm::vec3& along, float size) {
+	return glm::normalize (glm::cross (facing, along)) * size;
     };
     const glm::vec3 acrossStart = across (end.position - before.position, start.size);
     const glm::vec3 acrossEnd = across (after.position - start.position, end.size);
@@ -2921,17 +2927,25 @@ void CParticle::addRibbonSegment (
     m_ribbonOpen = true;
 }
 
+glm::vec3 CParticle::ribbonShaderRight (const glm::vec3& along, float size) const {
+    const glm::vec3 right = glm::cross (m_ribbonForward, along);
+    return glm::length (right) > 0.0f ? glm::normalize (right) * size : glm::vec3 (0.0f);
+}
+
 void CParticle::addRibbonVertices (const glm::vec3& centre, const glm::vec3& across, const glm::vec4& color, float v) {
     // The two ends of a cross-section, for genericropeparticle.vert's path without a geometry shader. That path puts a
     // vertex at `start + right · uvs.x · 2 - 1`: the - 1 is outside the product, so its line lies beside the particles by
-    // half its width and a unit (WE's own geometry shader has start ± right). The start given here takes that back.
+    // half its width and a unit (WE's own geometry shader has start ± right), and its `right` faces g_OrientationForward
+    // where the geometry shader's faces the eye. The start given here takes both back.
     // The rest makes the shader hand through what this vertex is: uvs.y 0 (the segment's start), a trail length of 2
-    // (texture v = 1 - trail position), and the neighbour before it such that `right` comes out as `across`
+    // (texture v = 1 - trail position), and the neighbour before it such that `right` comes out along `across`
     const float size = glm::length (across);
-    const glm::vec3 along = size > 0.0f ? glm::cross (across / size, m_ribbonForward) : glm::vec3 (1.0f, 0.0f, 0.0f);
-    const glm::vec3 start = centre - across + 1.0f;
+    glm::vec3 along = glm::cross (across, m_ribbonForward);
+    along = glm::length (along) > 1e-6f * size ? glm::normalize (along) : glm::vec3 (1.0f, 0.0f, 0.0f);
+    const glm::vec3 right = ribbonShaderRight (along, size);
     const auto base = static_cast<uint32_t> (m_vertices.size () / ROPE_FLOATS_PER_VERTEX);
     for (const float u : { 0.0f, 1.0f }) {
+	const glm::vec3 start = centre + across * (2.0f * u - 1.0f) - right * (2.0f * u) + 1.0f;
 	m_vertices.insert (
 	    m_vertices.end (),
 	    { start.x, start.y, start.z, size, -along.x, -along.y, -along.z, 1.0f - v, u, 0.0f, color.r, color.g, color.b, color.a }
@@ -3057,12 +3071,13 @@ void CParticle::buildTrails (const CParticle& source) {
 }
 
 void CParticle::smoothRibbonUVs (float uvScale) {
-    // (a vertex pair's start holds its centre: centre - across + 1)
+    // (a vertex pair's starts hold its centre: their middle is centre - right + 1)
     const size_t sections = m_vertices.size () / (2 * ROPE_FLOATS_PER_VERTEX);
     const auto centre = [this] (size_t i) {
 	const float* a = &m_vertices[i * 2 * ROPE_FLOATS_PER_VERTEX];
-	const glm::vec3 along (-a[4], -a[5], -a[6]);
-	return glm::vec3 (a[0], a[1], a[2]) + glm::normalize (glm::cross (m_ribbonForward, along)) * a[3];
+	const float* b = a + ROPE_FLOATS_PER_VERTEX;
+	return 0.5f * (glm::vec3 (a[0], a[1], a[2]) + glm::vec3 (b[0], b[1], b[2]))
+	    + ribbonShaderRight (glm::vec3 (-a[4], -a[5], -a[6]), a[3]);
     };
     std::vector<float> lengths (sections, 0.0f);
     for (size_t i = 1; i < sections; i++) {
@@ -3082,8 +3097,12 @@ void CParticle::renderRope (const CParticle& source) {
     if (m_pass == nullptr) {
 	return;
     }
-    // the ribbon faces the renderer's orientation, in the matrices it is drawn with
+    // the ribbon faces the eye or the renderer's orientation, in the matrices it is drawn with
     updateMatrices ();
+    m_ribbonFacesEye = m_particle.renderers.empty () || m_particle.renderers[0].orientation == 0;
+    // (a 2D scene has an eye too, the same one for its perspective particles, whose camera is nearer)
+    const glm::vec3 eye = getScene ().getCamera ().isPerspective () ? m_eyePosition : glm::vec3 (0.0f, 0.0f, FLAT_EYE_DISTANCE);
+    m_ribbonEye = glm::vec3 (m_modelMatrixInverse * glm::vec4 (eye, 1.0f));
     m_ribbonForward = glm::normalize (glm::mat3 (m_modelMatrixInverse) * m_orientationForward);
     m_vertices.clear ();
     m_indices.clear ();
