@@ -218,6 +218,8 @@ protected:
     InitializerFunc createTurbulentVelocityRandomInitializer (const TurbulentVelocityRandomInitializer& init);
     /** a spawned particle's common start (WE's spawn head) and its initializers */
     void spawnParticle (ParticleInstance& p, const glm::vec3& velocity);
+    /** a world-space system's spawned particle, from its emitter's space to the one it simulates in */
+    void placeWorldSpace (ParticleInstance& p) const;
     /** the overrides as the parser binds them, 1 where the particle flags opt out (0x10 speed, 0x40 lifetime, 0x80 size) */
     [[nodiscard]] float speedOverride () const;
     [[nodiscard]] float sizeOverride () const;
@@ -248,7 +250,7 @@ protected:
     /** remapvalue / remapinitialvalue on one particle (`remap`: CParticleStock.cpp's parsed record) */
     void applyRemap (const void* remap, ParticleInstance& p, const std::vector<ControlPointData>& points, float time) const;
     /** inherit*fromevent: `what` of GH 0x140287030's table from the event's particle */
-    void inheritFrom (const ParticleInstance& source, ParticleInstance& p, const std::string& what) const;
+    void inheritFrom (const ParticleInstance& source, ParticleInstance& p, const std::string& what);
 
     // Rendering
     void renderSprites ();
@@ -267,6 +269,8 @@ protected:
 
 private:
     const Particle& m_particle;
+    /** the system flags' bit 0, the editor's "Worldspace" */
+    const bool m_worldSpace;
 
     std::vector<ParticleInstance> m_particles;
     uint32_t m_particleCount { 0 };
@@ -299,12 +303,18 @@ private:
     std::array<glm::vec3, 8> m_controlPointVelocity {};
     bool m_controlPointsSeen { false };
     uint32_t m_nextParticleId { 0 };
+    /** what the emitter alone gave the particle being spawned: its own origin (in the position) and its speed; an
+     *  initializer that sets the position or the velocity zeroes them */
+    glm::vec3 m_spawnOrigin { 0.0f };
+    glm::vec3 m_spawnVelocity { 0.0f };
     /** a child instance's parent and definition, its offset (origin + its particle) and turn/scale */
     CParticle* m_parentSystem { nullptr };
     const ParticleChild* m_childDef { nullptr };
     glm::vec3 m_childOrigin { 0.0f };
     glm::vec3 m_childOffset { 0.0f };
     glm::mat3 m_childLinear { 1.0f };
+    /** m_childLinear without its scale */
+    glm::mat3 m_childTurn { 1.0f };
     glm::mat3 m_childLinearInverse { 1.0f };
     float m_childSizeScale { 1.0f };
     /** an event child's instance: simulated, drawn through its child entry's renderer (no GL objects of its own) */

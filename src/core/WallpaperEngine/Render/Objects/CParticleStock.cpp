@@ -659,7 +659,7 @@ void CParticle::applyRemap (const void* remapPtr, ParticleInstance& p, const std
     }
 }
 
-void CParticle::inheritFrom (const ParticleInstance& source, ParticleInstance& p, const std::string& what) const {
+void CParticle::inheritFrom (const ParticleInstance& source, ParticleInstance& p, const std::string& what) {
     const bool all = what == "all";
     if (all || what == "setcolor" || what == "setcoloropacity") {
 	p.color = source.color;
@@ -675,6 +675,7 @@ void CParticle::inheritFrom (const ParticleInstance& source, ParticleInstance& p
     }
     if (all || what == "setvelocity") {
 	p.velocity = source.velocity;
+	m_spawnVelocity = glm::vec3 (0.0f);
     }
     if (what == "addvelocity") {
 	p.velocity += source.velocity;
@@ -804,6 +805,7 @@ InitializerFunc CParticle::createGenericInitializer (const GenericParticleInitia
 	    const float t = count > 1 ? static_cast<float> (index) / static_cast<float> (count - 1) : 0.0f;
 	    index = (index + 1) % count;
 	    p.position = a + (b - a) * t;
+	    m_spawnOrigin = glm::vec3 (0.0f);
 	};
     }
 
