@@ -25,7 +25,7 @@ using namespace WallpaperEngine::Data::Model;
 CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     CObject (scene, particle), CRenderable (scene, particle, *particle.material->material),
     Scripting::ScriptableObject (scene, particle), m_particle (particle),
-    m_worldSpace ((particle.flags & 1) != 0), m_rng (scene.getParticleRng ()) {
+    m_worldSpace ((particle.flags & 1) != 0), m_inScene (m_worldSpace), m_rng (scene.getParticleRng ()) {
     this->registerProperty ("scale", *particle.scale->value);
     this->registerProperty ("angles", *particle.angles->value);
     this->registerProperty ("visible", *particle.visible->value);
@@ -117,6 +117,8 @@ CParticle::CParticle (
     // the instance that transform (GH 0x1402507e0: translate (particle) × the child's origin/angles/scale)
     m_parentSystem = &parent;
     m_childDef = &child;
+    m_eventChild = child.type == "eventfollow" || child.type == "eventspawn" || child.type == "eventdeath";
+    m_inScene = m_worldSpace || parent.m_inScene;
     glm::vec3 angles = child.angles;
     glm::mat4 linear (1.0f);
     // the system's own rotation convention (updateMatrices), in its mirrored (y-down) space
@@ -710,26 +712,8 @@ void CParticle::update (float dt) {
 	refreshTransform ();
     }
 
-    // a world-space system (system flags bit 0, the editor's "Worldspace" — wallpaperui.exe lists it among the system's
-    // flags: disable colour / lifetime / count / speed / size overrides are 8 / 0x40 / 0x20 / 0x10 / 0x80, bit 1 the
-    // sheet blend, bit 2 perspective): its particles stay where they were emitted in the scene when the system moves,
-    // turns or scales (a pointer-following emitter leaves a trail). Inferred: LWE keeps them in the system's space and
-    // carries them across each change of its transform (parallax, a view effect, excluded)
-    if (m_parentSystem == nullptr && (m_particle.flags & 1) != 0) {
-	const glm::mat4 now = this->systemMatrix ();
-	if (m_worldSpaceSeen && now != m_worldSpaceLast) {
-	    const glm::mat4 carry = glm::inverse (now) * m_worldSpaceLast;
-	    const glm::mat3 linear (carry);
-	    for (uint32_t i = 0; i < m_particleCount; i++) {
-		auto& p = m_particles[i];
-		p.position = glm::vec3 (carry * glm::vec4 (p.position, 1.0f));
-		p.velocity = linear * p.velocity;
-		p.acceleration = linear * p.acceleration;
-	    }
-	}
-	m_worldSpaceLast = now;
-	m_worldSpaceSeen = true;
-    }
+    // where this step's particles are emitted; a world-space system's then live in the scene, whatever its object does
+    m_emitterToScene = emitterToScene ();
 
     // the control points this step (GH 0x140251f70 → 0x1402504f0). An instanceoverride `controlpointN` replaces the
     // offset unless the control point follows the pointer or has flags 0x10004; live, so a slider or script moves it
@@ -770,15 +754,31 @@ void CParticle::update (float dt) {
     // for those it doesn't define (FUN_140250a00; inferred)
     if (m_parentSystem != nullptr) {
 	const int start = m_childDef->controlPointStartIndex;
+	// a control point of another system, given in the scene: in this one's emitters' space and in its particles'
+	const auto fromScene = [this] (const glm::vec3& scene, glm::vec3& own, glm::vec3& particles) {
+	    own = glm::vec3 (glm::inverse (m_emitterToScene) * glm::vec4 (scene, 1.0f));
+	    particles = glm::vec3 (glm::inverse (particleToScene ()) * glm::vec4 (scene, 1.0f));
+	};
 	for (int i = 0; i < 8; i++) {
 	    auto& cp = m_controlPoints[i];
 	    glm::vec3 parentSpace;
 	    if ((m_ownControlPoints & (1u << i)) == 0 && start > 0 && start + i < 8) {
 		parentSpace = m_parentSystem->m_opControlPoints[start + i].position;
-		cp.position = m_childLinearInverse * (parentSpace - m_childOffset);
+		if (m_inScene) {
+		    fromScene (glm::vec3 (m_parentSystem->particleToScene () * glm::vec4 (parentSpace, 1.0f)), cp.position,
+			       parentSpace);
+		} else {
+		    cp.position = m_childLinearInverse * (parentSpace - m_childOffset);
+		}
 	    } else if (cp.linkMouse) {
 		parentSpace = cp.position;
-		cp.position = m_childLinearInverse * (parentSpace - m_childOffset);
+		if (m_inScene) {
+		    fromScene (glm::vec3 (systemMatrix () * glm::vec4 (parentSpace, 1.0f)), cp.position, parentSpace);
+		} else {
+		    cp.position = m_childLinearInverse * (parentSpace - m_childOffset);
+		}
+	    } else if (m_worldSpace) {
+		parentSpace = glm::vec3 (m_emitterToScene * glm::vec4 (cp.position, 1.0f));
 	    } else {
 		parentSpace = m_childOffset + m_childLinear * cp.position;
 	    }
@@ -787,6 +787,11 @@ void CParticle::update (float dt) {
 	}
     } else {
 	m_opControlPoints = m_controlPoints;
+	if (m_worldSpace) {
+	    for (auto& cp : m_opControlPoints) {
+		cp.position = glm::vec3 (m_emitterToScene * glm::vec4 (cp.position, 1.0f));
+	    }
+	}
     }
     // the control points' velocities this step (inheritcontrolpointvelocity) and last positions (the constraints)
     for (int i = 0; i < 8; i++) {
@@ -1319,7 +1324,7 @@ void CParticle::spawnParticle (ParticleInstance& p, const glm::vec3& velocity) {
     }
 
     // a child system's particles start in its parent's space: at its offset, turned and scaled by it
-    if (m_parentSystem != nullptr && m_worldSpace) {
+    if (m_worldSpace) {
 	placeWorldSpace (p);
     } else if (m_parentSystem != nullptr) {
 	p.position = m_childOffset + m_childLinear * p.position;
@@ -1340,14 +1345,17 @@ void CParticle::spawnParticle (ParticleInstance& p, const glm::vec3& velocity) {
 // ========== INITIALIZERS ==========
 
 void CParticle::placeWorldSpace (ParticleInstance& p) const {
-    // WE 2.8.797, captures of still sprites on a child at scale 4: its scale takes the spawn distances (a ring of 40 is
-    // one of 160), the control point's offset and the initializers' velocities (10 moves 40 px/s), not the emitter's
-    // origin (30 stays 30) nor its speed, which goes out along the scaled offset
-    p.position = m_childOffset + m_childLinear * (p.position - m_spawnOrigin) + m_childTurn * m_spawnOrigin;
-    glm::vec3 outward = m_childLinear * m_spawnVelocity;
+    // WE 2.8.797, captures of still sprites on objects and children at scale 3 and 4, turned by 30 and 90 degrees: the
+    // whole chain's scale and angles take the spawn distances (a ring of 40 at scale 4 is one of 160), the control
+    // point's offset and the initializers' velocities (10 moves 40 px/s). They don't take the size of the sprites, the
+    // operators' forces, or the emitter's speed, which goes out along the scaled offset
+    const glm::mat3 linear (m_emitterToScene);
+    const glm::vec3 origin = linear * (m_childLinearInverse * (m_childTurn * m_spawnOrigin));
+    p.position = glm::vec3 (m_emitterToScene * glm::vec4 (p.position - m_spawnOrigin, 1.0f)) + origin;
+    glm::vec3 outward = linear * m_spawnVelocity;
     const float length = glm::length (outward);
     outward = length > 0.0f ? outward * (glm::length (m_spawnVelocity) / length) : glm::vec3 (0.0f);
-    p.velocity = m_childLinear * (p.velocity - m_spawnVelocity) + outward;
+    p.velocity = linear * (p.velocity - m_spawnVelocity) + outward;
 }
 
 void CParticle::setupInitializers () {
@@ -2529,6 +2537,27 @@ glm::mat4 CParticle::systemMatrix () const {
     return glm::scale (m, scale);
 }
 
+glm::mat4 CParticle::emitterToScene () const {
+    if (m_parentSystem == nullptr) {
+	return systemMatrix ();
+    }
+    const glm::mat4 parent = m_eventChild ? m_parentSystem->particleToScene () : m_parentSystem->emitterToScene ();
+    return glm::translate (parent, m_childOffset) * glm::mat4 (m_childLinear);
+}
+
+glm::mat4 CParticle::particleToScene () const {
+    if (m_worldSpace) {
+	return glm::mat4 (1.0f);
+    }
+    if (m_parentSystem == nullptr) {
+	return systemMatrix ();
+    }
+    // an event child's particles go where its parent's do. A static one is placed by the system above it; under a local
+    // child that is still the top-level system's space alone (WE gives it the child's own transform too)
+    const bool nested = m_parentSystem->m_parentSystem != nullptr && !m_parentSystem->m_worldSpace;
+    return m_eventChild || nested ? m_parentSystem->particleToScene () : m_parentSystem->emitterToScene ();
+}
+
 void CParticle::updateMatrices () {
     if (m_parentSystem != nullptr) {
 	// a child is drawn in its parent's matrices (its particles are in the parent's space)
@@ -2540,6 +2569,14 @@ void CParticle::updateMatrices () {
 	m_eyePosition = m_parentSystem->m_eyePosition;
 	m_viewUp = m_parentSystem->m_viewUp;
 	m_viewRight = m_parentSystem->m_viewRight;
+	if (m_inScene) {
+	    // (or in the scene, when its particles or its parent's live there)
+	    m_modelMatrix = particleToScene ();
+	    this->applyParallaxToModelMatrix ();
+	    m_modelMatrixInverse = glm::inverse (m_modelMatrix);
+	    m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
+	    m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
+	}
 	// its own renderer's orientation, in the parent's matrices
 	this->updateOrientation ();
 	this->updateParticleRenderVars ();
@@ -2551,14 +2588,19 @@ void CParticle::updateMatrices () {
     angles.z = m_resolvedAngle;
 
     m_modelMatrix = glm::mat4 (1.0f);
-    m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
-    this->applyParallaxToModelMatrix ();
+    if (m_worldSpace) {
+	// its particles are in the scene already, sprites at their own size and upright (placeWorldSpace)
+	this->applyParallaxToModelMatrix ();
+    } else {
+	m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
+	this->applyParallaxToModelMatrix ();
 
-    // Negate X and Z rotations to account for Y-flipped coordinate system
-    m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));
-    m_modelMatrix = glm::rotate (m_modelMatrix, angles.y, glm::vec3 (0, 1, 0));
-    m_modelMatrix = glm::rotate (m_modelMatrix, -angles.x, glm::vec3 (1, 0, 0));
-    m_modelMatrix = glm::scale (m_modelMatrix, scale);
+	// Negate X and Z rotations to account for Y-flipped coordinate system
+	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));
+	m_modelMatrix = glm::rotate (m_modelMatrix, angles.y, glm::vec3 (0, 1, 0));
+	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.x, glm::vec3 (1, 0, 0));
+	m_modelMatrix = glm::scale (m_modelMatrix, scale);
+    }
     m_modelMatrixInverse = glm::inverse (m_modelMatrix);
 
     this->updateParticleViewProjection ();
@@ -2641,7 +2683,7 @@ void CParticle::updateOrientation () {
 
 void CParticle::applyParallaxToModelMatrix () {
     // as for every object (CScene::getParallaxOffset): a world translation by the root's offset, y flipped
-    const glm::vec2 parallax = getScene ().getParallaxOffset (m_particle);
+    const glm::vec2 parallax = getScene ().getParallaxOffset (this->drawingObject ());
 
     if (parallax.x == 0.0f && parallax.y == 0.0f) {
 	return;

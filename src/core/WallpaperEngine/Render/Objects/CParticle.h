@@ -193,8 +193,12 @@ protected:
     [[nodiscard]] bool childAlive () const;
     void stopEmitters ();
     /** from the scene's centred space to the system's: the inverse of its rotation and scale */
-    /** The system's model matrix without the parallax (world-space carry, flags bit 0) */
+    /** The top-level system's place in the scene: its model matrix without the parallax */
     [[nodiscard]] glm::mat4 systemMatrix () const;
+    /** from the emitters' space (the system's own, a child entry's transform included) to the scene's centred one */
+    [[nodiscard]] glm::mat4 emitterToScene () const;
+    /** from the space the particles live in to the scene's: the identity for a world-space system */
+    [[nodiscard]] glm::mat4 particleToScene () const;
     /** A rope segment's pieces: the renderer's subdivision + 1 (WE's TRAILSUBDIVISION) */
     [[nodiscard]] int ropeSubSegments () const;
     [[nodiscard]] glm::mat3 localFromScene () const;
@@ -271,6 +275,8 @@ private:
     const Particle& m_particle;
     /** the system flags' bit 0, the editor's "Worldspace" */
     const bool m_worldSpace;
+    /** this system or one above it is world-space: its particles aren't simply in the top-level system's space */
+    bool m_inScene { false };
 
     std::vector<ParticleInstance> m_particles;
     uint32_t m_particleCount { 0 };
@@ -310,6 +316,8 @@ private:
     /** a child instance's parent and definition, its offset (origin + its particle) and turn/scale */
     CParticle* m_parentSystem { nullptr };
     const ParticleChild* m_childDef { nullptr };
+    /** a child of the particles (follow, spawn, death), not of the system (static) */
+    bool m_eventChild { false };
     glm::vec3 m_childOrigin { 0.0f };
     glm::vec3 m_childOffset { 0.0f };
     glm::mat3 m_childLinear { 1.0f };
@@ -407,9 +415,8 @@ private:
     static constexpr int ROPE_FLOATS_PER_VERTEX = 26;
 
     // Transformed origin (screen space to centered space conversion)
-    /** flags bit 0 (world space): the system's matrix at the last step */
-    glm::mat4 m_worldSpaceLast { 1.0f };
-    bool m_worldSpaceSeen = false;
+    /** emitterToScene () at this step */
+    glm::mat4 m_emitterToScene { 1.0f };
     glm::vec3 m_transformedOrigin { 0.0f };
     glm::vec3 m_resolvedScale { 1.0f };
     float m_resolvedAngle { 0.0f };

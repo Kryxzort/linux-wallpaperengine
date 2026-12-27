@@ -765,7 +765,10 @@ InitializerFunc CParticle::createGenericInitializer (const GenericParticleInitia
 	const int cp = std::clamp (integer (j, "controlpoint", 0), 0, 7);
 	const float lo = num (j, "min", 0.1f), hi = num (j, "max", 0.2f);
 	return [this, cp, lo, hi] (ParticleInstance& p) {
-	    p.velocity += m_controlPointVelocity[cp] * Maths::randomFloat (m_rng, lo, hi);
+	    // (a world-space system's control points move in the scene, its initializers work in its emitter's space)
+	    const glm::vec3 moving = m_worldSpace ? glm::inverse (glm::mat3 (m_emitterToScene)) * m_controlPointVelocity[cp]
+						  : m_controlPointVelocity[cp];
+	    p.velocity += moving * Maths::randomFloat (m_rng, lo, hi);
 	};
     }
 
