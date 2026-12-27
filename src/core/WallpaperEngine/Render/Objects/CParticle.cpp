@@ -83,21 +83,10 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 
     m_particles.resize (m_maxParticles);
 
-    // Calculate buffer sizes based on renderer type
-    if (m_useRopeRenderer) {
-	// Rope: connects N particles with (N-1) segments, each subdivided into sub-segments (ropeSubSegments)
-	const int subdivision = this->ropeSubSegments ();
-	const int maxSubSegments = std::max (1, static_cast<int> (m_maxParticles - 1)) * subdivision;
-	m_vertices.resize (maxSubSegments * 4 * ROPE_FLOATS_PER_VERTEX);
-	m_indices.resize (maxSubSegments * 6);
-    } else {
-	// Trail particles: (N+1) * 2 vertices for ribbon strip, N * 6 indices for N quads
-	// Normal particles: 4 vertices, 6 indices
-	const int verticesPerParticle = 4;
-	const int indicesPerParticle = 6;
-
-	m_vertices.resize (m_maxParticles * verticesPerParticle * SPRITE_FLOATS_PER_VERTEX);
-	m_indices.resize (m_maxParticles * indicesPerParticle);
+    // a rope's buffers grow with its ribbon (addRibbonVertices); a sprite is 4 vertices and 6 indices
+    if (!m_useRopeRenderer) {
+	m_vertices.resize (static_cast<size_t> (m_maxParticles) * 4 * SPRITE_FLOATS_PER_VERTEX);
+	m_indices.resize (static_cast<size_t> (m_maxParticles) * 6);
     }
 }
 
@@ -435,22 +424,9 @@ void CParticle::drawFrom (const std::vector<const CParticle*>& instances) {
     if (m_pass == nullptr) {
 	return;
     }
-    auto draw = [this] (uint32_t count) {
-	m_particleCount = count;
-	if (count > 0) {
-	    if (m_useRopeRenderer) {
-		renderRope ();
-	    } else {
-		renderSprites ();
-	    }
-	}
-	m_particleCount = 0;
-    };
     if (m_useRopeRenderer) {
 	for (const auto* instance : instances) {
-	    const uint32_t n = std::min<uint32_t> (instance->m_particleCount, static_cast<uint32_t> (m_particles.size ()));
-	    std::copy_n (instance->m_particles.begin (), n, m_particles.begin ());
-	    draw (n);
+	    renderRope (*instance);
 	}
 	return;
     }
@@ -468,7 +444,11 @@ void CParticle::drawFrom (const std::vector<const CParticle*>& instances) {
 	std::copy_n (instance->m_particles.begin (), instance->m_particleCount, m_particles.begin () + at);
 	at += instance->m_particleCount;
     }
-    draw (total);
+    m_particleCount = total;
+    if (total > 0) {
+	renderSprites ();
+    }
+    m_particleCount = 0;
 }
 
 void CParticle::drawChildren () {
@@ -477,7 +457,7 @@ void CParticle::drawChildren () {
 	    for (auto& instance : set.active) {
 		if (instance->m_particleCount > 0 && instance->m_pass != nullptr) {
 		    if (instance->m_useRopeRenderer) {
-			instance->renderRope ();
+			instance->renderRope (*instance);
 		    } else {
 			instance->renderSprites ();
 		    }
@@ -562,7 +542,7 @@ void CParticle::render () {
 	// Skip update on first frame to avoid weird initial burst
 	// This ensures all particles start from a clean state
 	if (m_useRopeRenderer) {
-	    renderRope ();
+	    renderRope (*this);
 	} else {
 	    renderSprites ();
 	}
@@ -587,7 +567,7 @@ void CParticle::render () {
     // Render particles
     if (m_particleCount > 0 && m_particle.material) {
 	if (m_useRopeRenderer) {
-	    renderRope ();
+	    renderRope (*this);
 	} else {
 	    renderSprites ();
 	}
@@ -2302,7 +2282,8 @@ void CParticle::setupPass () {
 	// size, not padded), where the plain walk with frameWidth = 1 / cols is that same walk (checked on the birds:
 	// the NPOT walk over that upload cut them up), so it stays off
     }
-    if (m_useTrailRenderer) {
+    // (a ribbon's texture coordinates are computed here: addRibbonVertices)
+    if (m_useTrailRenderer && !m_useRopeRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;
     }
 
@@ -2359,47 +2340,22 @@ void CParticle::setupPass () {
     const GLuint program = m_pass->getProgramID ();
 
     if (m_useRopeRenderer) {
-	// Rope vertex layout: 7 attributes, 26 floats/vertex, stride=104 bytes
-	// a_PositionVec4(4) + a_TexCoordVec4(4) + a_TexCoordVec4C1(4) + a_TexCoordVec4C2(4)
-	// + a_TexCoordVec4C3(4) + a_TexCoordC4(2) + a_Color(4) = 26
+	// Rope vertex layout (addRibbonVertices): a_PositionVec4(4) + a_TexCoordVec4C1(4) + a_TexCoordC4(2) + a_Color(4)
+	// = 14 floats; the shader's other attributes are the same for every vertex (setupGeometryCallbacks)
 	const GLsizei stride = sizeof (float) * ROPE_FLOATS_PER_VERTEX;
-
-	const GLint loc0 = glGetAttribLocation (program, "a_PositionVec4");
-	const GLint loc1 = glGetAttribLocation (program, "a_TexCoordVec4");
-	const GLint loc2 = glGetAttribLocation (program, "a_TexCoordVec4C1");
-	const GLint loc3 = glGetAttribLocation (program, "a_TexCoordVec4C2");
-	const GLint loc4 = glGetAttribLocation (program, "a_TexCoordVec4C3");
-	const GLint loc5 = glGetAttribLocation (program, "a_TexCoordC4");
-	const GLint loc6 = glGetAttribLocation (program, "a_Color");
-
-	if (loc0 >= 0) {
-	    glEnableVertexAttribArray (loc0);
-	    glVertexAttribPointer (loc0, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 0));
+	const std::pair<const char*, GLint> layout[]
+	    = { { "a_PositionVec4", 4 }, { "a_TexCoordVec4C1", 4 }, { "a_TexCoordC4", 2 }, { "a_Color", 4 } };
+	size_t offset = 0;
+	for (const auto& [name, size] : layout) {
+	    if (const GLint loc = glGetAttribLocation (program, name); loc >= 0) {
+		glEnableVertexAttribArray (loc);
+		glVertexAttribPointer (loc, size, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*> (offset * sizeof (float)));
+	    }
+	    offset += size;
 	}
-	if (loc1 >= 0) {
-	    glEnableVertexAttribArray (loc1);
-	    glVertexAttribPointer (loc1, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 4));
-	}
-	if (loc2 >= 0) {
-	    glEnableVertexAttribArray (loc2);
-	    glVertexAttribPointer (loc2, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 8));
-	}
-	if (loc3 >= 0) {
-	    glEnableVertexAttribArray (loc3);
-	    glVertexAttribPointer (loc3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 12));
-	}
-	if (loc4 >= 0) {
-	    glEnableVertexAttribArray (loc4);
-	    glVertexAttribPointer (loc4, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 16));
-	}
-	if (loc5 >= 0) {
-	    glEnableVertexAttribArray (loc5);
-	    glVertexAttribPointer (loc5, 2, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 20));
-	}
-	if (loc6 >= 0) {
-	    glEnableVertexAttribArray (loc6);
-	    glVertexAttribPointer (loc6, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 22));
-	}
+	m_ropeEndLocation = glGetAttribLocation (program, "a_TexCoordVec4");
+	m_ropeNextLocation = glGetAttribLocation (program, "a_TexCoordVec4C2");
+	m_ropeEndColorLocation = glGetAttribLocation (program, "a_TexCoordVec4C3");
     } else {
 	// Sprite vertex layout: 5 attributes, 17 floats/vertex, stride=68 bytes
 	// a_Position(3) + a_TexCoordVec4(4) + a_Color(4) + a_TexCoordVec4C1(4) + a_TexCoordC2(2) = 17
@@ -2445,6 +2401,18 @@ void CParticle::setupGeometryCallbacks () {
 	[this] () {
 	    glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &m_prevVAO);
 	    glBindVertexArray (m_vao);
+	    // a rope vertex carries its whole cross-section (addRibbonVertices), so its segment's end is a constant: an
+	    // end at 0 with a trail length of 2, a far neighbour with size 0 (a direction to normalise, no width)
+	    if (m_useRopeRenderer) {
+		const auto constant = [] (GLint location, float x, float y, float z, float w) {
+		    if (location >= 0) {
+			glVertexAttrib4f (location, x, y, z, w);
+		    }
+		};
+		constant (m_ropeEndLocation, 0.0f, 0.0f, 0.0f, 2.0f);
+		constant (m_ropeNextLocation, 1.0e7f, 1.3e7f, 0.0f, 0.0f);
+		constant (m_ropeEndColorLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+	    }
 	},
 	// Draw geometry: indexed rendering
 	[this] () { glDrawElements (GL_TRIANGLES, m_activeIndexCount, GL_UNSIGNED_INT, nullptr); },
@@ -2910,188 +2878,126 @@ int CParticle::ropeSubSegments () const {
     return std::max (0, m_ropeSubdivision) + 1;
 }
 
-void CParticle::renderRope () {
-    if (m_particleCount < 2 || m_pass == nullptr) {
+void CParticle::addRibbonSegment (
+    const RibbonPoint& before, const RibbonPoint& start, const RibbonPoint& end, const RibbonPoint& after, float vStart,
+    float vEnd
+) {
+    // One segment of WE's ribbon, as genericropeparticle.geom makes it from a rope's buffer (GH 0x140255e50 writes the
+    // segment's ends and their neighbours, clamped to them at the rope's ends): a bezier with the inner points start +
+    // 0.15 (end - before) and end + 0.15 (start - after), cut at the smoothstep of even steps; the cross-section's half
+    // width goes from the one at the start to the one at the end, each square to its neighbours' line
+    const auto across = [this] (const glm::vec3& along, float size) {
+	return glm::normalize (glm::cross (m_ribbonForward, along)) * size;
+    };
+    const glm::vec3 acrossStart = across (end.position - before.position, start.size);
+    const glm::vec3 acrossEnd = across (after.position - start.position, end.size);
+    // a line without a direction (a still particle's trail) isn't drawn: WE's normalize makes it NaN
+    if (!std::isfinite (acrossStart.x + acrossStart.y + acrossStart.z + acrossEnd.x + acrossEnd.y + acrossEnd.z)) {
+	m_ribbonOpen = false;
 	return;
     }
-
-    // Array is already in spawn order (oldest at index 0) thanks to order-preserving
-    // compaction in update(). All particles in [0, m_particleCount) are alive.
-    const uint32_t aliveCount = m_particleCount;
-
-    // Build vertex data with WE's rope spline, subdivided into ropeSubSegments () pieces per segment.
-    //
-    // Rope vertex layout (26 floats per vertex, THICKFORMAT):
-    // [0-3]   a_PositionVec4:   startPos.xyz, sizeStart
-    // [4-7]   a_TexCoordVec4:   endPos.xyz, trailLength
-    // [8-11]  a_TexCoordVec4C1: CP0.xyz, trailPosition
-    // [12-15] a_TexCoordVec4C2: CP1.xyz, sizeEnd
-    // [16-19] a_TexCoordVec4C3: colorEnd.rgba
-    // [20-21] a_TexCoordC4:     uvs.xy
-    // [22-25] a_Color:          colorStart.rgba
-
-    const uint32_t numSegments = aliveCount - 1;
-    const int subdivision = this->ropeSubSegments ();
-
-    // WE's rope segment b -> c (GH 0x140255e50 writes b, c and the neighbours a / d as CP0 / CP1, clamped to the
-    // segment's own ends) is the bezier genericropeparticle.vert builds: inner points b + 0.15 (c - a) and
-    // c + 0.15 (b - d). Uniform Catmull-Rom (what LWE had) is the same bezier with 1/6
-    auto ropeBezier = [] (const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3,
-			  float t) -> glm::vec3 {
-	const glm::vec3 c1 = p1 + 0.15f * (p2 - p0);
-	const glm::vec3 c2 = p2 + 0.15f * (p1 - p3);
+    const glm::vec3 c1 = start.position + 0.15f * (end.position - before.position);
+    const glm::vec3 c2 = end.position + 0.15f * (start.position - after.position);
+    const int pieces = this->ropeSubSegments ();
+    for (int k = m_ribbonOpen ? 1 : 0; k <= pieces; k++) {
+	const float even = static_cast<float> (k) / static_cast<float> (pieces);
+	const float t = even * even * (3.0f - 2.0f * even);
 	const float u = 1.0f - t;
-	return u * u * u * p1 + 3.0f * u * u * t * c1 + 3.0f * u * t * t * c2 + t * t * t * p2;
+	addRibbonVertices (
+	    u * u * u * start.position + 3.0f * u * u * t * c1 + 3.0f * u * t * t * c2 + t * t * t * end.position,
+	    glm::mix (acrossStart, acrossEnd, t), glm::mix (start.color, end.color, t), glm::mix (vStart, vEnd, t)
+	);
+    }
+    m_ribbonOpen = true;
+}
+
+void CParticle::addRibbonVertices (const glm::vec3& centre, const glm::vec3& across, const glm::vec4& color, float v) {
+    // The two ends of a cross-section, for genericropeparticle.vert's path without a geometry shader. That path puts a
+    // vertex at `start + right · uvs.x · 2 - 1`: the - 1 is outside the product, so its line lies beside the particles by
+    // half its width and a unit (WE's own geometry shader has start ± right). The start given here takes that back.
+    // The rest makes the shader hand through what this vertex is: uvs.y 0 (the segment's start), a trail length of 2
+    // (texture v = 1 - trail position), and the neighbour before it such that `right` comes out as `across`
+    const float size = glm::length (across);
+    const glm::vec3 along = size > 0.0f ? glm::cross (across / size, m_ribbonForward) : glm::vec3 (1.0f, 0.0f, 0.0f);
+    const glm::vec3 start = centre - across + 1.0f;
+    const auto base = static_cast<uint32_t> (m_vertices.size () / ROPE_FLOATS_PER_VERTEX);
+    for (const float u : { 0.0f, 1.0f }) {
+	m_vertices.insert (
+	    m_vertices.end (),
+	    { start.x, start.y, start.z, size, -along.x, -along.y, -along.z, 1.0f - v, u, 0.0f, color.r, color.g, color.b, color.a }
+	);
+    }
+    if (m_ribbonOpen) {
+	m_indices.insert (m_indices.end (), { base - 2, base - 1, base + 1, base + 1, base, base - 2 });
+    }
+    m_ribbonOpen = true;
+}
+
+void CParticle::buildRope (const CParticle& source) {
+    // the particles in spawn order, oldest first: update () keeps the array in it
+    const uint32_t count = source.m_particleCount;
+    if (count < 2) {
+	return;
+    }
+    const auto point = [&source] (uint32_t i) {
+	const auto& p = source.m_particles[i];
+	return RibbonPoint { p.position, p.size, glm::vec4 (p.color, p.alpha) };
     };
-
-    // First pass: evaluate spline to get all interpolated points
-    const uint32_t totalPoints = numSegments * subdivision + 1;
-    // Store position, size, color (rgba) per point = 3 + 1 + 4 = 8 floats
-    std::vector<glm::vec3> splinePositions (totalPoints);
-    std::vector<float> splineSizes (totalPoints);
-    std::vector<glm::vec4> splineColors (totalPoints); // rgba
-
-    for (uint32_t i = 0; i < numSegments; i++) {
-	const auto& p1 = m_particles[i];
-	const auto& p2 = m_particles[i + 1];
-	const auto& p0 = (i > 0) ? m_particles[i - 1] : p1;
-	const auto& p3 = (i + 2 < aliveCount) ? m_particles[i + 2] : p2;
-
-	for (int k = 0; k < subdivision; k++) {
-	    float t = static_cast<float> (k) / static_cast<float> (subdivision);
-	    uint32_t idx = i * subdivision + k;
-
-	    splinePositions[idx] = ropeBezier (p0.position, p1.position, p2.position, p3.position, t);
-	    splineSizes[idx] = glm::mix (p1.size, p2.size, t);
-	    splineColors[idx] = glm::mix (glm::vec4 (p1.color, p1.alpha), glm::vec4 (p2.color, p2.alpha), t);
-	}
-    }
-    // Last point is the final particle
-    {
-	const auto& pLast = m_particles[aliveCount - 1];
-	splinePositions[totalPoints - 1] = pLast.position;
-	splineSizes[totalPoints - 1] = pLast.size;
-	splineColors[totalPoints - 1] = glm::vec4 (pLast.color, pLast.alpha);
-    }
-
-    // Second pass: build quads from consecutive spline points.
-    // The shader computes UV.v from trailPosition / (trailLength - 1), consuming
-    // 1/(trailLength-1) of UV space per quad. Express trailLength and trailPosition
-    // in sub-segment units so each sub-segment quad gets the correct UV slice.
-    // UV scale divides the effective length, making UVs exceed [0,1] → texture repeats.
-    uint32_t vertexIndex = 0;
-    uint32_t indexOffset = 0;
-    const uint32_t totalSubSegments = totalPoints - 1;
-    const float uvScale = (m_ropeUVScale > 0.0f) ? m_ropeUVScale : 1.0f;
-    const float trailLength = static_cast<float> (totalSubSegments) / uvScale + 1.0f;
-    const float usableLength = trailLength - 1.0f;
-
-    // UV smoothing: distribute UV proportional to arc length instead of uniform index.
-    // Per wiki: only when all particle lifetimes match and scrolling is disabled.
-    const bool useSmoothing = m_ropeUVSmoothing && m_uniformLifetimes && !m_ropeUVScrolling;
-    std::vector<float> cumulativeArcLength;
-    float totalArcLength = 0.0f;
-
-    if (useSmoothing) {
-	cumulativeArcLength.resize (totalPoints, 0.0f);
-	for (uint32_t i = 1; i < totalPoints; i++) {
-	    totalArcLength += glm::distance (splinePositions[i], splinePositions[i - 1]);
-	    cumulativeArcLength[i] = totalArcLength;
-	}
-    }
-
-    // UV scrolling: shift UV along the rope over time (1 UV cycle per second)
-    float scrollOffset = 0.0f;
-    if (m_ropeUVScrolling && usableLength > 0.0f) {
-	scrollOffset
-	    = std::fmod (static_cast<float> (this->getContext ().getContext ().renderTime), 10000.0f) * usableLength;
-    }
-
-    for (uint32_t s = 0; s < totalSubSegments; s++) {
-	const glm::vec3& posStart = splinePositions[s];
-	const glm::vec3& posEnd = splinePositions[s + 1];
-	float sizeStart = splineSizes[s];
-	float sizeEnd = splineSizes[s + 1];
-	const glm::vec4& colorStart = splineColors[s];
-	const glm::vec4& colorEnd = splineColors[s + 1];
-
-	// Neighboring points for shader tangent computation (CP0/CP1)
-	const glm::vec3& posPrev = (s > 0) ? splinePositions[s - 1] : posStart;
-	const glm::vec3& posAfter = (s + 2 < totalPoints) ? splinePositions[s + 2] : posEnd;
-
-	// Compute trailPosition for UV mapping
-	float trailPosition;
-	if (useSmoothing && totalArcLength > 0.0f) {
-	    // Arc-length parameterization: map cumulative distance to sub-segment space
-	    trailPosition = cumulativeArcLength[s] / totalArcLength * static_cast<float> (totalSubSegments);
-	} else {
-	    trailPosition = static_cast<float> (s);
-	}
-	trailPosition += scrollOffset;
-
-	auto addRopeVertex = [&] (float uvX, float uvY) {
-	    const uint32_t base = vertexIndex * ROPE_FLOATS_PER_VERTEX;
-
-	    // a_PositionVec4: startPos.xyz, sizeStart
-	    m_vertices[base + 0] = posStart.x;
-	    m_vertices[base + 1] = posStart.y;
-	    m_vertices[base + 2] = posStart.z;
-	    m_vertices[base + 3] = sizeStart;
-
-	    // a_TexCoordVec4: endPos.xyz, trailLength
-	    m_vertices[base + 4] = posEnd.x;
-	    m_vertices[base + 5] = posEnd.y;
-	    m_vertices[base + 6] = posEnd.z;
-	    m_vertices[base + 7] = trailLength;
-
-	    // a_TexCoordVec4C1: CP0.xyz (neighbor before start), trailPosition
-	    m_vertices[base + 8] = posPrev.x;
-	    m_vertices[base + 9] = posPrev.y;
-	    m_vertices[base + 10] = posPrev.z;
-	    m_vertices[base + 11] = trailPosition;
-
-	    // a_TexCoordVec4C2: CP1.xyz (neighbor after end), sizeEnd
-	    m_vertices[base + 12] = posAfter.x;
-	    m_vertices[base + 13] = posAfter.y;
-	    m_vertices[base + 14] = posAfter.z;
-	    m_vertices[base + 15] = sizeEnd;
-
-	    // a_TexCoordVec4C3: colorEnd.rgba
-	    m_vertices[base + 16] = colorEnd.r;
-	    m_vertices[base + 17] = colorEnd.g;
-	    m_vertices[base + 18] = colorEnd.b;
-	    m_vertices[base + 19] = colorEnd.a;
-
-	    // a_TexCoordC4: uvs.xy
-	    m_vertices[base + 20] = uvX;
-	    m_vertices[base + 21] = uvY;
-
-	    // a_Color: colorStart.rgba
-	    m_vertices[base + 22] = colorStart.r;
-	    m_vertices[base + 23] = colorStart.g;
-	    m_vertices[base + 24] = colorStart.b;
-	    m_vertices[base + 25] = colorStart.a;
-
-	    vertexIndex++;
+    const uint32_t segments = count - 1;
+    // the texture runs once along the rope from its newest particle, `uvscale` times with that; uvscrolling moves it by
+    // the whole rope each second
+    const float uvScale = m_ropeUVScale > 0.0f ? m_ropeUVScale : 1.0f;
+    const float scroll = m_ropeUVScrolling
+	? std::fmod (static_cast<float> (this->getContext ().getContext ().renderTime), 10000.0f)
+	: 0.0f;
+    for (uint32_t i = 0; i < segments; i++) {
+	const auto v = [&] (uint32_t at) {
+	    return 1.0f - scroll - static_cast<float> (at) / static_cast<float> (segments) * uvScale;
 	};
-
-	// Quad: 4 vertices (left/right at start/end of segment)
-	uint32_t baseVertex = vertexIndex;
-	addRopeVertex (0.0f, 0.0f); // left at start
-	addRopeVertex (1.0f, 0.0f); // right at start
-	addRopeVertex (1.0f, 1.0f); // right at end
-	addRopeVertex (0.0f, 1.0f); // left at end
-
-	// 2 triangles
-	m_indices[indexOffset++] = baseVertex + 0;
-	m_indices[indexOffset++] = baseVertex + 1;
-	m_indices[indexOffset++] = baseVertex + 2;
-	m_indices[indexOffset++] = baseVertex + 2;
-	m_indices[indexOffset++] = baseVertex + 3;
-	m_indices[indexOffset++] = baseVertex + 0;
+	const RibbonPoint start = point (i), end = point (i + 1);
+	addRibbonSegment (i > 0 ? point (i - 1) : start, start, end, i + 2 < count ? point (i + 2) : end, v (i), v (i + 1));
     }
+    // UV smoothing: by the length along the rope instead of the particle's index. Per WE's docs only when all the
+    // particles' lifetimes match and the texture doesn't scroll
+    if (m_ropeUVSmoothing && source.m_uniformLifetimes && !m_ropeUVScrolling) {
+	smoothRibbonUVs (uvScale);
+    }
+}
 
-    m_activeIndexCount = static_cast<GLsizei> (indexOffset);
+void CParticle::smoothRibbonUVs (float uvScale) {
+    // (a vertex pair's start holds its centre: centre - across + 1)
+    const size_t sections = m_vertices.size () / (2 * ROPE_FLOATS_PER_VERTEX);
+    const auto centre = [this] (size_t i) {
+	const float* a = &m_vertices[i * 2 * ROPE_FLOATS_PER_VERTEX];
+	const glm::vec3 along (-a[4], -a[5], -a[6]);
+	return glm::vec3 (a[0], a[1], a[2]) + glm::normalize (glm::cross (m_ribbonForward, along)) * a[3];
+    };
+    std::vector<float> lengths (sections, 0.0f);
+    for (size_t i = 1; i < sections; i++) {
+	lengths[i] = lengths[i - 1] + glm::distance (centre (i), centre (i - 1));
+    }
+    if (sections == 0 || lengths.back () <= 0.0f) {
+	return;
+    }
+    for (size_t i = 0; i < sections; i++) {
+	for (size_t side = 0; side < 2; side++) {
+	    m_vertices[(i * 2 + side) * ROPE_FLOATS_PER_VERTEX + 7] = lengths[i] / lengths.back () * uvScale;
+	}
+    }
+}
+
+void CParticle::renderRope (const CParticle& source) {
+    if (m_pass == nullptr) {
+	return;
+    }
+    // the ribbon faces the renderer's orientation, in the matrices it is drawn with
+    updateMatrices ();
+    m_ribbonForward = glm::normalize (glm::mat3 (m_modelMatrixInverse) * m_orientationForward);
+    m_vertices.clear ();
+    m_indices.clear ();
+    m_ribbonOpen = false;
+    buildRope (source);
+    m_activeIndexCount = static_cast<GLsizei> (m_indices.size ());
     if (m_activeIndexCount == 0) {
 	return;
     }
@@ -3106,18 +3012,14 @@ void CParticle::renderRope () {
     // Upload vertex and index data
     glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
     glBufferData (
-	GL_ARRAY_BUFFER, static_cast<GLsizeiptr> (vertexIndex * ROPE_FLOATS_PER_VERTEX * sizeof (float)),
-	m_vertices.data (), GL_DYNAMIC_DRAW
+	GL_ARRAY_BUFFER, static_cast<GLsizeiptr> (m_vertices.size () * sizeof (float)), m_vertices.data (), GL_DYNAMIC_DRAW
     );
 
     glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
     glBufferData (
-	GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (indexOffset * sizeof (uint32_t)), m_indices.data (),
+	GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (m_indices.size () * sizeof (uint32_t)), m_indices.data (),
 	GL_DYNAMIC_DRAW
     );
-
-    // Update matrices and uniform data
-    updateMatrices ();
 
     // For REFRACT: blit current scene content into the copy FBO before rendering
     if (m_hasRefract && m_refractFBO) {

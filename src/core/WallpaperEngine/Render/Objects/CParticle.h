@@ -258,7 +258,23 @@ protected:
 
     // Rendering
     void renderSprites ();
-    void renderRope ();
+    /** draws `source`'s rope with this system's pass (an event child's renderer draws its instances') */
+    void renderRope (const CParticle& source);
+    /** a point of a ribbon: where, half its width there, its colour and alpha */
+    struct RibbonPoint {
+	glm::vec3 position { 0.0f };
+	float size { 0.0f };
+	glm::vec4 color { 1.0f };
+    };
+    /** one rope from the oldest particle to the newest */
+    void buildRope (const CParticle& source);
+    /** the ribbon from `start` to `end` with the texture's v at each; `before` / `after`: their neighbours, or themselves */
+    void addRibbonSegment (
+	const RibbonPoint& before, const RibbonPoint& start, const RibbonPoint& end, const RibbonPoint& after, float vStart,
+	float vEnd
+    );
+    void addRibbonVertices (const glm::vec3& centre, const glm::vec3& across, const glm::vec4& color, float v);
+    void smoothRibbonUVs (float uvScale);
     void setupPass ();
     void setupGeometryCallbacks ();
     void setupParticleUniforms ();
@@ -406,11 +422,18 @@ private:
     float m_ropeUVScale { 1.0f };
     bool m_ropeUVScrolling { false };
     bool m_ropeUVSmoothing { true }; // rope only
+    /** the ribbon being built: the direction it faces, and whether the next cross-section joins the last one */
+    glm::vec3 m_ribbonForward { 0.0f, 0.0f, 1.0f };
+    bool m_ribbonOpen { false };
+    /** the rope shader's attributes that are the same for every vertex */
+    GLint m_ropeEndLocation { -1 };
+    GLint m_ropeNextLocation { -1 };
+    GLint m_ropeEndColorLocation { -1 };
     bool m_uniformLifetimes { false }; // true when lifetime min==max (enables UV smoothing)
 
     // Per-vertex float counts for different renderer types
     static constexpr int SPRITE_FLOATS_PER_VERTEX = 17;
-    static constexpr int ROPE_FLOATS_PER_VERTEX = 26;
+    static constexpr int ROPE_FLOATS_PER_VERTEX = 14;
 
     // Transformed origin (screen space to centered space conversion)
     /** emitterToScene () at this step */
