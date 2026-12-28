@@ -263,6 +263,8 @@ protected:
     void renderSprites ();
     /** draws `source`'s rope with this system's pass (an event child's renderer draws its instances') */
     void renderRope (const CParticle& source);
+    /** draws the vertices with the system's material, its front faces as in WE */
+    void drawPass ();
     /** a point of a ribbon: where, half its width there, its colour and alpha */
     struct RibbonPoint {
 	glm::vec3 position { 0.0f };

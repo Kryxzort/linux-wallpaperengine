@@ -2815,12 +2815,7 @@ void CParticle::renderSprites () {
     // For 2D/ortho particles at z≈0, the ortho near plane sits at ndc.z=-1 — any Z offset from
     // the right vector pushes vertices past the near plane, causing half the quad to be clipped.
     // GL_DEPTH_CLAMP prevents near/far clipping by clamping depth instead.
-    glEnable (GL_DEPTH_CLAMP);
-
-    // CPass::render() handles: FBO binding, texture setup, uniforms, blending, draw call, cleanup
-    m_pass->render ();
-
-    glDisable (GL_DEPTH_CLAMP);
+    drawPass ();
 
 #if !NDEBUG
     glPopDebugGroup ();
@@ -3049,6 +3044,18 @@ void CParticle::smoothRibbonUVs (float uvScale) {
     }
 }
 
+void CParticle::drawPass () {
+    // the core's space is WE's mirrored in y, so what winds one way there winds the other way here: with `cullmode`
+    // "normal" the back is culled as in WE, not the front. A spritetrail's quad is turned over once more by the cross
+    // product in its shader (ComputeParticleTrailTangents). Guard: host_api_test particle_culls_its_backs
+    glFrontFace (m_useTrailRenderer ? GL_CCW : GL_CW);
+    glEnable (GL_DEPTH_CLAMP);
+    // CPass::render () handles: FBO binding, texture setup, uniforms, blending, draw call, cleanup
+    m_pass->render ();
+    glDisable (GL_DEPTH_CLAMP);
+    glFrontFace (GL_CCW);
+}
+
 void CParticle::renderRope (const CParticle& source) {
     if (m_pass == nullptr) {
 	return;
@@ -3102,9 +3109,7 @@ void CParticle::renderRope (const CParticle& source) {
 	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
-    glEnable (GL_DEPTH_CLAMP);
-    m_pass->render ();
-    glDisable (GL_DEPTH_CLAMP);
+    drawPass ();
 
 #if !NDEBUG
     glPopDebugGroup ();
