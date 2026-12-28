@@ -142,7 +142,9 @@ public:
 
     /** An object's own matrix in WE's world: T (origin) · Rz · Ry · Rx · S (GH 0x1401b5170 / 0x14020af40) */
     [[nodiscard]] static glm::mat4 localMatrixOf (const Object& object);
-    /** An object's matrix in WE's world with its parents' (a 3D scene's models, image layers and lights) */
+    /** An object's parent as the scene has it, built or not; null without one */
+    [[nodiscard]] const Object* getParentData (const Object& object) const;
+    /** An object's matrix in WE's world with its parents' (a 3D scene's models, image layers and lights; particles) */
     [[nodiscard]] glm::mat4 worldMatrixOf (const Object& object) const;
     /** Placed in a 3D scene's world (a model, a particle system, an image that isn't full-screen) */
     [[nodiscard]] bool drawsInWorld (const CObject& object) const;

@@ -530,8 +530,8 @@ OperatorFunc CParticle::createGenericOperator (const GenericParticleOperator& op
 	return [this, respond] (std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&,
 				float, float) {
 	    const float w = static_cast<float> (getScene ().getWidth ()), h = static_cast<float> (getScene ().getHeight ());
-	    const glm::vec3 lo = glm::vec3 (-w / 2.0f, -h / 2.0f, 0.0f) - m_transformedOrigin;
-	    const glm::vec3 hi = glm::vec3 (w / 2.0f, h / 2.0f, 0.0f) - m_transformedOrigin;
+	    const glm::vec3 lo = glm::vec3 (-w / 2.0f, -h / 2.0f, 0.0f) - systemOrigin ();
+	    const glm::vec3 hi = glm::vec3 (w / 2.0f, h / 2.0f, 0.0f) - systemOrigin ();
 	    for (uint32_t i = 0; i < count; i++) {
 		auto& p = particles[i];
 		for (int axis = 0; axis < 2; axis++) {
@@ -598,7 +598,7 @@ void CParticle::applyRemap (const void* remapPtr, ParticleInstance& p, const std
 		in = glm::length (d) > 0.0f ? mirrored (glm::normalize (d)) : glm::vec3 (0.0f);
 		break;
 	    }
-	case RLayerOrigin: in = mirrored (m_transformedOrigin); break;
+	case RLayerOrigin: in = mirrored (systemOrigin ()); break;
 	default: break;
     }
     float scalar = in.x;

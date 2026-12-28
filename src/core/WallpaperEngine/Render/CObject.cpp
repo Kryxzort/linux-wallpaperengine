@@ -69,17 +69,7 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 	    sLog.error ("Parent transform chain is too deep; possible cycle at object id=", current->id);
 	    break;
 	}
-	const auto* parentObject = this->getScene ().getObject (current->parent.value ());
-	const Object* parentData = parentObject != nullptr ? &parentObject->getObject () : nullptr;
-	if (parentData == nullptr) {
-	    // a parent that wasn't built (a layer whose shaders failed) still places its children: its scene data
-	    for (const auto& candidate : this->getScene ().getScene ().objects) {
-		if (candidate->id == current->parent.value ()) {
-		    parentData = candidate.get ();
-		    break;
-		}
-	    }
-	}
+	const Object* parentData = this->getScene ().getParentData (*current);
 	if (parentData == nullptr) {
 	    break;
 	}

@@ -1221,6 +1221,22 @@ glm::mat4 CScene::localMatrixOf (const Object& object) {
     return glm::scale (local, scale);
 }
 
+const Object* CScene::getParentData (const Object& object) const {
+    if (!object.parent.has_value ()) {
+	return nullptr;
+    }
+    if (const CObject* parent = this->getObject (object.parent.value ()); parent != nullptr) {
+	return &parent->getObject ();
+    }
+    // a parent that wasn't built (a layer whose shaders failed) still places its children: its scene data
+    for (const auto& candidate : this->getScene ().objects) {
+	if (candidate->id == object.parent.value ()) {
+	    return candidate.get ();
+	}
+    }
+    return nullptr;
+}
+
 glm::mat4 CScene::worldMatrixOf (const Object& object) const {
     // world = parent world · local (GH 0x1401b5170), bounded as resolveTransform is
     const Object* chain[33];
@@ -1229,11 +1245,11 @@ glm::mat4 CScene::worldMatrixOf (const Object& object) const {
     chain[count++] = cur;
 
     while (cur->parent.has_value () && count < 33) {
-	const CObject* parent = this->getObject (cur->parent.value ());
-	if (parent == nullptr || &parent->getObject () == &object) {
+	const Object* parent = this->getParentData (*cur);
+	if (parent == nullptr || parent == &object) {
 	    break;
 	}
-	cur = &parent->getObject ();
+	cur = parent;
 	chain[count++] = cur;
     }
 

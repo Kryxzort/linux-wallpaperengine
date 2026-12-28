@@ -220,7 +220,7 @@ void CParticle::setup () {
 	    if (!m_controlPoints[cp.id].linkMouse) {
 		if (m_controlPoints[cp.id].worldSpace) {
 		    // World space: offset is in screen-centered coords, convert to particle local space
-		    m_controlPoints[cp.id].position = cp.offset - m_transformedOrigin;
+		    m_controlPoints[cp.id].position = cp.offset - systemOrigin ();
 		} else {
 		    // Local space: offset is already relative to particle system center
 		    m_controlPoints[cp.id].position = cp.offset;
@@ -281,10 +281,7 @@ void CParticle::takeParentTransform () {
     if (m_parentSystem == nullptr) {
 	return;
     }
-    m_transformedOrigin = m_parentSystem->m_transformedOrigin;
-    m_resolvedScale = m_parentSystem->m_resolvedScale;
-    m_resolvedAngle = m_parentSystem->m_resolvedAngle;
-    m_transformValid = true;
+    m_systemMatrix = m_parentSystem->m_systemMatrix;
 }
 
 std::unique_ptr<CParticle> CParticle::makeChild (ChildSet& set, const glm::vec3& at) {
@@ -722,12 +719,12 @@ void CParticle::update (float dt) {
 		position.y = (mousePos->y * screenHeight) - (screenHeight / 2.0f);
 		position.z = 0.0f;
 		// its offset, like any, is WE's y-up one
-		cp.position = toLocal * (position + glm::vec3 (offset.x, -offset.y, offset.z) - m_transformedOrigin);
+		cp.position = toLocal * (position + glm::vec3 (offset.x, -offset.y, offset.z) - systemOrigin ());
 	    }
 	} else if (cp.worldSpace) {
 	    // the scene's space (WE's world: y up from the bottom-left) to this centred one, as the origin's
 	    const glm::vec3 centred (offset.x - screenWidth / 2.0f, screenHeight / 2.0f - offset.y, offset.z);
-	    cp.position = toLocal * (centred - m_transformedOrigin);
+	    cp.position = toLocal * (centred - systemOrigin ());
 	} else {
 	    // WE's particle space is y-up: mirrored, as the emitters' origins
 	    cp.position = glm::vec3 (offset.x, -offset.y, offset.z);
@@ -758,7 +755,7 @@ void CParticle::update (float dt) {
 	    } else if (cp.linkMouse) {
 		parentSpace = cp.position;
 		if (m_inScene) {
-		    fromScene (glm::vec3 (systemMatrix () * glm::vec4 (parentSpace, 1.0f)), cp.position, parentSpace);
+		    fromScene (glm::vec3 (m_systemMatrix * glm::vec4 (parentSpace, 1.0f)), cp.position, parentSpace);
 		} else {
 		    cp.position = m_childLinearInverse * (parentSpace - m_childOffset);
 		}
@@ -2453,70 +2450,35 @@ void CParticle::setupParticleUniforms () {
 void CParticle::refreshTransform () {
     // a particle system has a parent like any object (WE's shared base transform, GH 0x14020dcc0): its origin is in
     // its parent's space, rotated and scaled by the parent's, so it follows a moving or animated parent
-    const ResolvedTransform transform = this->resolveTransform (m_particle);
-    const float width = getScene ().getCamera ().getWidth ();
-    const float height = getScene ().getCamera ().getHeight ();
-
-    // from WE's world (y up, (0,0) bottom-left) to this projection's centred, y-down space
-    glm::vec3 origin = transform.origin;
-    origin.x -= width / 2.0f;
-    origin.y = height / 2.0f - origin.y;
-
-    m_resolvedScale = transform.scale;
-    m_resolvedAngle = transform.angle;
-
-    if (origin == m_transformedOrigin && m_transformValid) {
-	return;
+    // The whole chain of matrices, as WE's (GH 0x1401b5170), never its sum of z angles: a parent turned about x or y
+    // turns and carries the system out of the picture's plane (3276522107's wind in the right window).
+    // Guard: host_api_test particle_takes_its_parents_whole_turn
+    const glm::mat4 world = getScene ().worldMatrixOf (m_particle);
+    // from WE's world (y up, (0,0) bottom-left) to this projection's centred, y-down space: mirrored on both sides, as
+    // the system's own space is y down too
+    const glm::mat4 flip = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
+    m_systemMatrix = flip * world * flip;
+    m_systemMatrix[3].x -= getScene ().getCamera ().getWidth () / 2.0f;
+    m_systemMatrix[3].y += getScene ().getCamera ().getHeight () / 2.0f;
+    // a scale of 0 on an axis ("1 1 0") still has to have an inverse
+    if (std::abs (glm::determinant (glm::mat3 (m_systemMatrix))) < 1e-18f) {
+	for (int i = 0; i < 3; i++) {
+	    m_systemMatrix[i][i] += 1e-6f;
+	}
     }
-
-    m_transformedOrigin = origin;
-    m_transformValid = true;
     // (the control points follow in update (): a scene-space one stays where it is in the scene)
 }
 
-glm::mat3 CParticle::localFromScene () const {
-    // the inverse of the system's rotation and scale (updateMatrices' order)
-    glm::vec3 angles = m_particle.angles->value->getVec3 ();
-    angles.z = m_resolvedAngle;
-    glm::mat4 m (1.0f);
-    m = glm::rotate (m, -angles.z, glm::vec3 (0, 0, 1));
-    m = glm::rotate (m, angles.y, glm::vec3 (0, 1, 0));
-    m = glm::rotate (m, -angles.x, glm::vec3 (1, 0, 0));
-    glm::vec3 scale = m_resolvedScale;
-    for (int i = 0; i < 3; i++) {
-	if (std::abs (scale[i]) < 1e-6f) {
-	    scale[i] = 1e-6f;
-	}
-    }
-    m = glm::scale (m, scale);
-    return glm::inverse (glm::mat3 (m));
-}
+glm::mat3 CParticle::localFromScene () const { return glm::inverse (glm::mat3 (m_systemMatrix)); }
 
 const Object& CParticle::drawingObject () const {
     // a child draws where its top-level system draws
     return m_parentSystem != nullptr ? m_parentSystem->drawingObject () : this->getObject ();
 }
 
-glm::mat4 CParticle::systemMatrix () const {
-    // updateMatrices' model matrix without the parallax
-    glm::vec3 angles = m_particle.angles->value->getVec3 ();
-    angles.z = m_resolvedAngle;
-    glm::mat4 m = glm::translate (glm::mat4 (1.0f), m_transformedOrigin);
-    m = glm::rotate (m, -angles.z, glm::vec3 (0, 0, 1));
-    m = glm::rotate (m, angles.y, glm::vec3 (0, 1, 0));
-    m = glm::rotate (m, -angles.x, glm::vec3 (1, 0, 0));
-    glm::vec3 scale = m_resolvedScale;
-    for (int i = 0; i < 3; i++) {
-	if (std::abs (scale[i]) < 1e-6f) {
-	    scale[i] = 1e-6f;
-	}
-    }
-    return glm::scale (m, scale);
-}
-
 glm::mat4 CParticle::emitterToScene () const {
     if (m_parentSystem == nullptr) {
-	return systemMatrix ();
+	return m_systemMatrix;
     }
     const glm::mat4 parent = m_eventChild ? m_parentSystem->particleToScene () : m_parentSystem->emitterToScene ();
     return glm::translate (parent, m_childOffset) * glm::mat4 (m_childLinear);
@@ -2527,7 +2489,7 @@ glm::mat4 CParticle::particleToScene () const {
 	return glm::mat4 (1.0f);
     }
     if (m_parentSystem == nullptr) {
-	return systemMatrix ();
+	return m_systemMatrix;
     }
     // an event child's particles go where its parent's do. A static one is placed by the system above it; under a local
     // child that is still the top-level system's space alone (WE gives it the child's own transform too)
@@ -2559,25 +2521,9 @@ void CParticle::updateMatrices () {
 	this->updateParticleRenderVars ();
 	return;
     }
-    glm::vec3 scale = m_resolvedScale;
-    glm::vec3 angles = m_particle.angles->value->getVec3 ();
-    // z turns with the parents' (resolveTransform's angle is the chain's sum); x and y are the system's own
-    angles.z = m_resolvedAngle;
-
-    m_modelMatrix = glm::mat4 (1.0f);
-    if (m_worldSpace) {
-	// its particles are in the scene already, sprites at their own size and upright (placeWorldSpace)
-	this->applyParallaxToModelMatrix ();
-    } else {
-	m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
-	this->applyParallaxToModelMatrix ();
-
-	// Negate X and Z rotations to account for Y-flipped coordinate system
-	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));
-	m_modelMatrix = glm::rotate (m_modelMatrix, angles.y, glm::vec3 (0, 1, 0));
-	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.x, glm::vec3 (1, 0, 0));
-	m_modelMatrix = glm::scale (m_modelMatrix, scale);
-    }
+    // a world-space system's particles are in the scene already, sprites at their own size and upright (placeWorldSpace)
+    m_modelMatrix = m_worldSpace ? glm::mat4 (1.0f) : m_systemMatrix;
+    this->applyParallaxToModelMatrix ();
     m_modelMatrixInverse = glm::inverse (m_modelMatrix);
 
     this->updateParticleViewProjection ();

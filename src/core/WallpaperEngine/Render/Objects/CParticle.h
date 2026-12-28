@@ -195,15 +195,15 @@ protected:
     void drawFrom (const std::vector<const CParticle*>& instances);
     [[nodiscard]] bool childAlive () const;
     void stopEmitters ();
-    /** from the scene's centred space to the system's: the inverse of its rotation and scale */
-    /** The top-level system's place in the scene: its model matrix without the parallax */
-    [[nodiscard]] glm::mat4 systemMatrix () const;
+    /** The top-level system's origin in the scene's centred space */
+    [[nodiscard]] glm::vec3 systemOrigin () const { return glm::vec3 (m_systemMatrix[3]); }
     /** from the emitters' space (the system's own, a child entry's transform included) to the scene's centred one */
     [[nodiscard]] glm::mat4 emitterToScene () const;
     /** from the space the particles live in to the scene's: the identity for a world-space system */
     [[nodiscard]] glm::mat4 particleToScene () const;
     /** A rope segment's pieces: the renderer's subdivision + 1 (WE's TRAILSUBDIVISION) */
     [[nodiscard]] int ropeSubSegments () const;
+    /** from the scene's centred space to the system's: the inverse of its rotation and scale */
     [[nodiscard]] glm::mat3 localFromScene () const;
     /** the object whose target a system draws into (a child: its top-level system's) */
     [[nodiscard]] const Object& drawingObject () const;
@@ -291,7 +291,7 @@ protected:
     void updateMatrices ();
     /** g_Orientation* from the sprite renderer's orientation, in this system's matrices (WE's GH 0x14024fd30) */
     void updateOrientation ();
-    /** The system's origin/scale/angle this frame, with its parents' (P36/G04); moves world-space control points */
+    /** m_systemMatrix this frame (P36/G04) */
     void refreshTransform ();
     void applyParallaxToModelMatrix ();
     void updateParticleViewProjection ();
@@ -460,13 +460,10 @@ private:
     static constexpr int SPRITE_FLOATS_PER_VERTEX = 17;
     static constexpr int ROPE_FLOATS_PER_VERTEX = 14;
 
-    // Transformed origin (screen space to centered space conversion)
     /** emitterToScene () at this step */
     glm::mat4 m_emitterToScene { 1.0f };
-    glm::vec3 m_transformedOrigin { 0.0f };
-    glm::vec3 m_resolvedScale { 1.0f };
-    float m_resolvedAngle { 0.0f };
-    bool m_transformValid { false };
+    /** the top-level system's place in the scene with its parents': its model matrix without the parallax */
+    glm::mat4 m_systemMatrix { 1.0f };
 
     // Last known resolution for detecting changes
     float m_lastScreenWidth { 0.0f };
