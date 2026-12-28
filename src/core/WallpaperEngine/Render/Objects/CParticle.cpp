@@ -2941,16 +2941,24 @@ void CParticle::addRibbonVertices (const glm::vec3& centre, const glm::vec3& acr
     // (texture v = 1 - trail position), and the neighbour before it such that `right` comes out along `across`
     const float size = glm::length (across);
     glm::vec3 along = glm::cross (across, m_ribbonForward);
-    along = glm::length (along) > 1e-6f * size ? glm::normalize (along) : glm::vec3 (1.0f, 0.0f, 0.0f);
-    const glm::vec3 right = ribbonShaderRight (along, size);
-    const auto base = static_cast<uint32_t> (m_vertices.size () / ROPE_FLOATS_PER_VERTEX);
-    for (const float u : { 0.0f, 1.0f }) {
-	const glm::vec3 start = centre + across * (2.0f * u - 1.0f) - right * (2.0f * u) + 1.0f;
-	m_vertices.insert (
-	    m_vertices.end (),
-	    { start.x, start.y, start.z, size, -along.x, -along.y, -along.z, 1.0f - v, u, 0.0f, color.r, color.g, color.b, color.a }
-	);
+    glm::vec3 right;
+    if (const float flat = glm::length (along); flat > 1e-6f * size) {
+	// (ribbonShaderRight of it: `across` without its part along the forward, at the full size)
+	along /= flat;
+	right = (across - m_ribbonForward * glm::dot (across, m_ribbonForward)) * (size / flat);
+    } else {
+	along = glm::vec3 (1.0f, 0.0f, 0.0f);
+	right = ribbonShaderRight (along, size);
     }
+    const auto base = static_cast<uint32_t> (m_vertices.size () / ROPE_FLOATS_PER_VERTEX);
+    const glm::vec3 a = centre - across + 1.0f;
+    const glm::vec3 b = centre + across - 2.0f * right + 1.0f;
+    // (both in one insert: a scene can have 100000 vertices a frame)
+    m_vertices.insert (
+	m_vertices.end (),
+	{ a.x, a.y, a.z, size, -along.x, -along.y, -along.z, 1.0f - v, 0.0f, 0.0f, color.r, color.g, color.b, color.a,
+	  b.x, b.y, b.z, size, -along.x, -along.y, -along.z, 1.0f - v, 1.0f, 0.0f, color.r, color.g, color.b, color.a }
+    );
     if (m_ribbonOpen) {
 	m_indices.insert (m_indices.end (), { base - 2, base - 1, base + 1, base + 1, base, base - 2 });
     }
@@ -3061,11 +3069,13 @@ void CParticle::buildTrails (const CParticle& source) {
 	    return k == 0 || whole <= 0.0f ? 0.0f : behind (k) / whole;
 	};
 	m_ribbonOpen = false;
+	RibbonPoint start = point (0), end = point (1), before = start;
 	for (uint32_t k = 0; k < count; k++) {
-	    const RibbonPoint start = point (k), end = point (k + 1);
-	    addRibbonSegment (
-		k > 0 ? point (k - 1) : start, start, end, k + 2 <= count ? point (k + 2) : end, v (k), v (k + 1)
-	    );
+	    const RibbonPoint after = k + 2 <= count ? point (k + 2) : end;
+	    addRibbonSegment (before, start, end, after, v (k), v (k + 1));
+	    before = start;
+	    start = end;
+	    end = after;
 	}
     }
 }
